@@ -932,10 +932,20 @@ fn generate_session_uuid() -> String {
     )
 }
 
+fn xhttp_h2_client() -> h2::client::Builder {
+    const STREAM_WINDOW: u32 = 256 * 1024;
+    let mut builder = h2::client::Builder::new();
+    builder
+        .initial_window_size(STREAM_WINDOW)
+        .initial_connection_window_size(4 * STREAM_WINDOW);
+    builder
+}
+
 pub async fn h2_client_handshake<S: zurvan_common::ProxyStream>(
     io: S,
 ) -> Result<h2::client::SendRequest<Bytes>> {
-    let (client, conn) = h2::client::handshake(io)
+    let (client, conn) = xhttp_h2_client()
+        .handshake(io)
         .await
         .map_err(|err| ZurvanError::Protocol(format!("xhttp h2 handshake: {err}")))?;
     tokio::spawn(async move {
@@ -1409,7 +1419,8 @@ impl DownloadLink {
             .client
             .get_or_try_init(|| async {
                 let io = dial().await?;
-                let (sender, connection) = h2::client::handshake(io)
+                let (sender, connection) = xhttp_h2_client()
+                    .handshake(io)
                     .await
                     .map_err(|e| ZurvanError::Protocol(e.to_string()))?;
                 let disconnected = self.disconnected.clone();
@@ -1965,6 +1976,50 @@ mod pair_tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn peer_downloads_can_each_receive_a_full_window_before_acknowledgement() {
+        const SIZE: usize = 256 * 1024;
+        let dial: PeerDial = Arc::new(|| {
+            let (client, server) = tokio::io::duplex(16 * 1024);
+            tokio::spawn(async move {
+                let mut server = h2::server::handshake(server).await.unwrap();
+                while let Some(Ok((_, mut respond))) = server.accept().await {
+                    let mut body = respond
+                        .send_response(http::Response::new(()), false)
+                        .unwrap();
+                    body.send_data(Bytes::from(vec![42; SIZE]), true).unwrap();
+                }
+            });
+            Box::pin(async move { Ok(Box::new(client) as zurvan_common::BoxedStream) })
+        });
+        let link = DownloadLink {
+            client: tokio::sync::OnceCell::new(),
+            disconnected: CancellationToken::new(),
+        };
+        let _guard = link.disconnected.clone().drop_guard();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            let mut bodies = Vec::new();
+            for _ in 0..4 {
+                let request = http::Request::get("https://peer.test/file")
+                    .body(())
+                    .unwrap();
+                bodies.push(link.get(dial.clone(), request).await.unwrap().into_body());
+            }
+            for body in &mut bodies {
+                let mut received = 0;
+                while let Some(chunk) = body.data().await {
+                    received += chunk.unwrap().len();
+                }
+                assert_eq!(received, SIZE);
+            }
+            for body in &mut bodies {
+                body.flow_control().release_capacity(SIZE).unwrap();
+            }
+        })
+        .await
+        .expect("one slow reader should not stall the other downloads");
     }
 
     async fn mock_h2() -> Result<h2::client::SendRequest<Bytes>> {
