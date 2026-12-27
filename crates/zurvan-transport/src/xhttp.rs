@@ -1,3 +1,6 @@
+mod adaptive;
+
+use adaptive::{Flow, Health, INITIAL, Metered};
 use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::sync::Arc;
@@ -11,6 +14,7 @@ use tokio::sync::{Mutex, mpsc};
 use tokio_util::sync::{CancellationToken, PollSender};
 use zurvan_common::{Result, ZurvanError};
 
+const MAX_PARALLEL_DIALS: usize = 4;
 const MAX_XHTTP_POST_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -79,6 +83,7 @@ fn sample((min, max): (u32, u32)) -> u32 {
 
 #[derive(Debug)]
 struct XmuxEntry {
+    health: Arc<Health>,
     sender: h2::client::SendRequest<Bytes>,
     created: Instant,
     max_age: u64,
@@ -140,10 +145,20 @@ impl Drop for XmuxLease {
 
 #[derive(Debug)]
 pub struct XmuxPool {
+    dialing: AtomicUsize,
     config: XmuxConfig,
     ranges: Option<XmuxRanges>,
     entries: Mutex<Vec<Arc<XmuxEntry>>>,
     released: Arc<tokio::sync::Notify>,
+}
+
+struct DialSlot<'a>(&'a XmuxPool);
+
+impl Drop for DialSlot<'_> {
+    fn drop(&mut self) {
+        self.0.dialing.fetch_sub(1, Ordering::AcqRel);
+        self.0.released.notify_waiters();
+    }
 }
 
 impl XmuxPool {
@@ -151,6 +166,7 @@ impl XmuxPool {
         Self {
             config,
             ranges: None,
+            dialing: AtomicUsize::new(0),
             entries: Mutex::new(Vec::new()),
             released: Arc::new(tokio::sync::Notify::new()),
         }
@@ -186,34 +202,61 @@ impl XmuxPool {
         F: FnOnce() -> Fut,
         Fut: std::future::Future<Output = Result<h2::client::SendRequest<Bytes>>>,
     {
+        self.acquire_tracked(|_| dial()).await
+    }
+
+    async fn acquire_tracked<F, Fut>(&self, dial: F) -> Result<XmuxLease>
+    where
+        F: FnOnce(Arc<Health>) -> Fut,
+        Fut: std::future::Future<Output = Result<h2::client::SendRequest<Bytes>>>,
+    {
         let pool_size = self.config.max_connections;
         let stream_limit = self.config.max_concurrency;
         loop {
             let notified = self.released.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             let mut entries = self.entries.lock().await;
             entries.retain(|e| {
-                (e.max_reuse == 0 || e.uses.load(Ordering::Relaxed) < e.max_reuse) && e.available()
+                (e.max_reuse == 0 || e.uses.load(Ordering::Relaxed) < e.max_reuse)
+                    && e.available()
+                    && (e.active.load(Ordering::Acquire) > 0 || !e.health.score().0)
             });
-            if (stream_limit > 0 || entries.len() >= pool_size)
-                && let Some(entry) = entries
+            let dialing = self.dialing.load(Ordering::Acquire);
+            let slots = entries.len() + dialing;
+            let full = pool_size > 0 && slots >= pool_size;
+            if (stream_limit > 0 || slots >= pool_size || dialing >= MAX_PARALLEL_DIALS)
+                && let Some((_, entry)) = entries
                     .iter()
-                    .filter(|e| {
-                        stream_limit == 0 || e.active.load(Ordering::Acquire) < stream_limit
+                    .filter_map(|e| {
+                        let active = e.active.load(Ordering::Acquire);
+                        let (slow, latency) = e.health.score();
+                        let limit = e.health.concurrency(stream_limit, latency);
+                        if (stream_limit > 0 && active >= stream_limit)
+                            || (!full && (slow || (limit > 0 && active >= limit)))
+                        {
+                            return None;
+                        }
+                        Some(((slow, active, latency), e))
                     })
-                    .min_by_key(|e| e.active.load(Ordering::Acquire))
+                    .min_by_key(|(score, _)| *score)
             {
                 if entry.reserve_request() {
                     return Ok(self.lease(entry));
                 }
                 continue;
             }
-            if pool_size > 0 && entries.len() >= pool_size {
+            if full || dialing >= MAX_PARALLEL_DIALS {
                 drop(entries);
                 notified.await;
                 continue;
             }
-
-            let sender = dial().await?;
+            self.dialing.fetch_add(1, Ordering::AcqRel);
+            let _slot = DialSlot(self);
+            drop(entries);
+            let health = Arc::new(Health::default());
+            let sender = dial(health.clone()).await?;
+            let mut entries = self.entries.lock().await;
             let (max_reuse, max_req, max_age) = self.ranges.map_or(
                 (
                     self.config.c_max_reuse_times,
@@ -229,6 +272,7 @@ impl XmuxPool {
                 },
             );
             let entry = Arc::new(XmuxEntry {
+                health,
                 sender,
                 created: Instant::now(),
                 max_age,
@@ -629,8 +673,11 @@ impl XhttpLeg {
                 options.padding,
             ));
         };
+        let open = dial.clone();
         let lease = pool
-            .acquire_lease(|| async { h2_client_handshake(dial().await?).await })
+            .acquire_tracked(
+                |health| async move { open_h2_client(open().await?, health, None).await },
+            )
             .await?;
         let mut leg = Self::direct(lease.entry.sender.clone(), host, path, options.padding);
         leg.lease = Some(Arc::new(lease));
@@ -648,11 +695,13 @@ impl XhttpLeg {
             && !self
                 .lease
                 .as_ref()
-                .is_some_and(|l| l.entry.reserve_request())
+                .is_some_and(|l| !l.entry.health.score().0 && l.entry.reserve_request())
         {
             self.lease = None;
             let lease = pool
-                .acquire_lease(|| async { h2_client_handshake(dial().await?).await })
+                .acquire_tracked(|health| async move {
+                    open_h2_client(dial().await?, health, None).await
+                })
                 .await?;
             self.sender = lease.entry.sender.clone();
             self.lease = Some(Arc::new(lease));
@@ -759,9 +808,7 @@ impl XhttpH2Stream {
     }
 
     pub async fn accept_one<S: zurvan_common::ProxyStream>(io: S) -> Result<(String, Self)> {
-        let mut server = h2::server::handshake(io)
-            .await
-            .map_err(|err| ZurvanError::Protocol(format!("xhttp h2 server handshake: {err}")))?;
+        let mut server = H2Server::new(io).await?;
         let Some(next) = server.accept().await else {
             return Err(ZurvanError::Closed(
                 "xhttp h2 connection closed before request",
@@ -932,26 +979,100 @@ fn generate_session_uuid() -> String {
     )
 }
 
-fn xhttp_h2_client() -> h2::client::Builder {
-    const STREAM_WINDOW: u32 = 256 * 1024;
-    let mut builder = h2::client::Builder::new();
-    builder
-        .initial_window_size(STREAM_WINDOW)
-        .initial_connection_window_size(4 * STREAM_WINDOW);
-    builder
-}
-
 pub async fn h2_client_handshake<S: zurvan_common::ProxyStream>(
     io: S,
 ) -> Result<h2::client::SendRequest<Bytes>> {
-    let (client, conn) = xhttp_h2_client()
+    open_h2_client(io, Arc::default(), None).await
+}
+
+async fn open_h2_client<S: zurvan_common::ProxyStream>(
+    io: S,
+    health: Arc<Health>,
+    disconnect: Option<CancellationToken>,
+) -> Result<h2::client::SendRequest<Bytes>> {
+    use std::future::Future;
+    let (io, mut flow) = Flow::wrap(io, health);
+    let (client, mut conn) = h2::client::Builder::new()
+        .initial_window_size(INITIAL)
+        .initial_connection_window_size(INITIAL * 4)
         .handshake(io)
         .await
         .map_err(|err| ZurvanError::Protocol(format!("xhttp h2 handshake: {err}")))?;
+    let mut ping = conn.ping_pong();
     tokio::spawn(async move {
-        let _ = conn.await;
+        let driver = std::future::poll_fn(|cx| {
+            let result = std::pin::Pin::new(&mut conn).poll(cx);
+            if result.is_pending()
+                && let Some(ping) = &mut ping
+            {
+                flow.poll(cx, ping, |size| {
+                    if conn.set_initial_window_size(size).is_err() {
+                        return false;
+                    }
+                    conn.set_target_window_size(size * 4);
+                    true
+                });
+            }
+            result
+        });
+        if let Some(stop) = disconnect {
+            tokio::select! {
+                ()=stop.cancelled()=>{},
+                _=driver=>stop.cancel()
+            }
+        } else {
+            let _ = driver.await;
+        }
     });
     Ok(client)
+}
+
+struct H2Server<S> {
+    conn: h2::server::Connection<Metered<S>, Bytes>,
+    flow: Flow,
+    ping: Option<h2::PingPong>,
+}
+
+impl<S: zurvan_common::ProxyStream> H2Server<S> {
+    async fn new(io: S) -> Result<Self> {
+        let (io, flow) = Flow::wrap(io, Arc::default());
+        let mut conn = h2::server::Builder::new()
+            .max_concurrent_streams(128)
+            .initial_window_size(INITIAL)
+            .initial_connection_window_size(INITIAL * 4)
+            .handshake(io)
+            .await
+            .map_err(|err| ZurvanError::Protocol(format!("xhttp h2 server handshake: {err}")))?;
+        let ping = conn.ping_pong();
+        Ok(Self { conn, flow, ping })
+    }
+
+    async fn accept(
+        &mut self,
+    ) -> Option<
+        std::result::Result<
+            (
+                http::Request<h2::RecvStream>,
+                h2::server::SendResponse<Bytes>,
+            ),
+            h2::Error,
+        >,
+    > {
+        std::future::poll_fn(|cx| {
+            let result = self.conn.poll_accept(cx);
+            if let Some(ping) = &mut self.ping {
+                self.flow.poll(cx, ping, |size| {
+                    if self.conn.set_initial_window_size(size).is_err() {
+                        return false;
+                    }
+                    self.conn.set_target_window_size(size * 4);
+                    true
+                });
+            }
+            result
+        })
+        .await
+    }
 }
 
 #[derive(Debug)]
@@ -1419,18 +1540,7 @@ impl DownloadLink {
             .client
             .get_or_try_init(|| async {
                 let io = dial().await?;
-                let (sender, connection) = xhttp_h2_client()
-                    .handshake(io)
-                    .await
-                    .map_err(|e| ZurvanError::Protocol(e.to_string()))?;
-                let disconnected = self.disconnected.clone();
-                tokio::spawn(async move {
-                    tokio::select! {
-                        ()=disconnected.cancelled()=>{},
-                        _=connection=>disconnected.cancel()
-                    }
-                });
-                Ok::<_, ZurvanError>(sender)
+                open_h2_client(io, Arc::default(), Some(self.disconnected.clone())).await
             })
             .await?;
         let failed = |_: h2::Error| ZurvanError::Closed("XHTTP peer unavailable");
@@ -1506,11 +1616,7 @@ pub async fn serve_paired_h2<S: zurvan_common::ProxyStream>(
     pair: Option<XhttpPair>,
     mut dispatch: impl FnMut(zurvan_common::BoxedStream) + Send,
 ) -> Result<()> {
-    let mut server = h2::server::Builder::new()
-        .max_concurrent_streams(128)
-        .handshake(io)
-        .await
-        .map_err(|err| ZurvanError::Protocol(format!("xhttp handshake: {err}")))?;
+    let mut server = H2Server::new(io).await?;
     let base = normalize_xhttp_path(path);
     let disconnected = CancellationToken::new();
     let _guard = disconnected.clone().drop_guard();
@@ -2020,6 +2126,256 @@ mod pair_tests {
         })
         .await
         .expect("one slow reader should not stall the other downloads");
+    }
+
+    #[tokio::test]
+    async fn rising_latency_reduces_concurrency_until_recovery() {
+        let pool = XmuxPool::new(XmuxConfig {
+            max_connections: 0,
+            max_concurrency: 2,
+            ..XmuxConfig::default()
+        });
+        let first = pool.acquire_lease(mock_h2).await.unwrap();
+        first.entry.health.observe(Duration::from_millis(100));
+        first.entry.health.observe(Duration::from_millis(360));
+        let next = pool.acquire_lease(mock_h2).await.unwrap();
+        assert!(!Arc::ptr_eq(&first.entry, &next.entry));
+        first.entry.health.observe(Duration::from_millis(110));
+        next.entry.health.observe(Duration::from_millis(220));
+        let recovered = pool.acquire_lease(mock_h2).await.unwrap();
+        assert!(Arc::ptr_eq(&first.entry, &recovered.entry));
+    }
+
+    #[tokio::test]
+    async fn a_burst_cannot_start_unlimited_parallel_dials() {
+        let pool = XmuxPool::new(XmuxConfig {
+            max_connections: 0,
+            max_concurrency: 2,
+            ..XmuxConfig::default()
+        });
+        let mut pending = Vec::new();
+        for _ in 0..32 {
+            let mut dial = Box::pin(pool.acquire_lease(std::future::pending));
+            assert!(futures_util::poll!(&mut dial).is_pending());
+            pending.push(dial);
+        }
+        assert_eq!(pool.dialing.load(Ordering::Acquire), 4);
+        drop(pending);
+        assert_eq!(pool.dialing.load(Ordering::Acquire), 0);
+    }
+
+    #[tokio::test]
+    async fn packet_up_moves_only_future_posts_after_a_stall() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut leg = XhttpLeg::dial("a.test", "/up", &options(10, 4, 100), observe_dial(tx))
+            .await
+            .unwrap();
+        let (first, _) = leg.request(http::Method::POST, "/s/0").await.unwrap();
+        first.await.unwrap();
+        let prior = rx.recv().await.unwrap();
+        assert_eq!(prior.uri.path(), "/up/s/0");
+        leg.lease
+            .as_ref()
+            .unwrap()
+            .entry
+            .health
+            .observe(Duration::from_secs(3));
+        let (second, _) = leg.request(http::Method::POST, "/s/1").await.unwrap();
+        second.await.unwrap();
+        let next = rx.recv().await.unwrap();
+        assert_ne!(prior.connection, next.connection);
+        assert_eq!(next.uri.path(), "/up/s/1");
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn degraded_upload_does_not_block_new_leases_or_trip_download() {
+        let (tx, _) = mpsc::unbounded_channel();
+        let up = options(10, 4, 100);
+        let down = options(10, 4, 100);
+        let dial = observe_dial(tx);
+        let first = XhttpLeg::dial("a.test", "/a", &up, dial.clone())
+            .await
+            .unwrap();
+        let other = XhttpLeg::dial("b.test", "/b", &down, dial.clone())
+            .await
+            .unwrap();
+        let slow = &first.lease.as_ref().unwrap().entry;
+        slow.health.observe(Duration::from_millis(80));
+        slow.health.observe(Duration::from_secs(2));
+        let next = XhttpLeg::dial("a.test", "/a", &up, dial.clone())
+            .await
+            .unwrap();
+        let same = XhttpLeg::dial("b.test", "/b", &down, dial).await.unwrap();
+        assert!(!Arc::ptr_eq(slow, &next.lease.unwrap().entry));
+        assert!(Arc::ptr_eq(
+            &other.lease.unwrap().entry,
+            &same.lease.unwrap().entry
+        ));
+        assert_eq!(slow.active.load(Ordering::Acquire), 1);
+    }
+
+    #[tokio::test]
+    async fn pending_dial_does_not_hold_the_pool_lock() {
+        let pool = XmuxPool::new(XmuxConfig {
+            max_connections: 2,
+            max_concurrency: 1,
+            ..XmuxConfig::default()
+        });
+        let first = pool.acquire_lease(mock_h2).await.unwrap();
+        let mut pending = std::pin::pin!(pool.acquire_lease(std::future::pending));
+        assert!(futures_util::poll!(&mut pending).is_pending());
+        drop(first);
+        let result =
+            tokio::time::timeout(Duration::from_millis(250), pool.acquire_lease(mock_h2)).await;
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn cancelled_dial_releases_the_connection_slot() {
+        let pool = XmuxPool::new(XmuxConfig {
+            max_connections: 1,
+            ..XmuxConfig::default()
+        });
+        {
+            let mut first = std::pin::pin!(pool.acquire_lease(std::future::pending));
+            assert!(futures_util::poll!(&mut first).is_pending());
+            let mut next = std::pin::pin!(pool.acquire_lease(mock_h2));
+            assert!(futures_util::poll!(&mut next).is_pending());
+        }
+        let _lease = tokio::time::timeout(Duration::from_secs(1), pool.acquire_lease(mock_h2))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(pool.active_connections().await, 1);
+    }
+
+    #[tokio::test]
+    async fn slow_download_leaves_healthy_upload_and_active_lease_intact() {
+        let pool = XmuxPool::new(XmuxConfig {
+            max_connections: 2,
+            max_concurrency: 0,
+            ..XmuxConfig::default()
+        });
+        let a = pool.acquire_lease(mock_h2).await.unwrap();
+        let b = pool.acquire_lease(mock_h2).await.unwrap();
+        assert!(!Arc::ptr_eq(&a.entry, &b.entry));
+        a.entry.health.observe(Duration::from_secs(4));
+        let c = pool.acquire_lease(mock_h2).await.unwrap();
+        assert!(Arc::ptr_eq(&b.entry, &c.entry));
+        assert_eq!(pool.active_connections().await, 2);
+        assert!(a.entry.available());
+    }
+
+    #[tokio::test]
+    async fn both_receivers_expand_http2_credit_after_a_busy_round_trip() {
+        async fn exchange(send: &mut h2::SendStream<Bytes>, recv: &mut h2::RecvStream, n: usize) {
+            send.send_data(Bytes::from(vec![7; n]), false).unwrap();
+            let mut size = 0;
+            while size < n {
+                size += recv.data().await.unwrap().unwrap().len();
+            }
+            assert_eq!(size, n);
+        }
+
+        for upload in [true, false] {
+            tokio::time::timeout(Duration::from_secs(3), async {
+                let (client, a) = tokio::io::duplex(8192);
+                let (server, b) = tokio::io::duplex(8192);
+                let (mut ar, mut aw) = tokio::io::split(a);
+                let (mut br, mut bw) = tokio::io::split(b);
+                let up = tokio::io::copy(&mut ar, &mut bw);
+                let down = tokio::io::copy(&mut br, &mut aw);
+                tokio::pin!(up, down);
+
+                let setup = async {
+                    let mut client = h2_client_handshake(client).await.unwrap();
+                    let mut server = H2Server::new(server).await.unwrap();
+                    let req = http::Request::post("https://a.test/").body(()).unwrap();
+                    let (response, tx) = client.send_request(req, false).unwrap();
+                    let (req, mut reply) = server.accept().await.unwrap().unwrap();
+                    let body = reply.send_response(http::Response::new(()), false).unwrap();
+                    let task =
+                        tokio::spawn(
+                            async move { while let Some(Ok(_)) = server.accept().await {} },
+                        );
+                    let rx = response.await.unwrap().into_body();
+                    (tx, req.into_body(), body, rx, task)
+                };
+                let (mut tx, mut req, mut body, mut rx, task) = tokio::select! {
+                    result = setup => result,
+                    _ = &mut up => panic!(),
+                    _ = &mut down => panic!(),
+                };
+                let (sender, receiver) = if upload {
+                    (&mut tx, &mut req)
+                } else {
+                    (&mut body, &mut rx)
+                };
+                let busy = async {
+                    exchange(sender, receiver, 8192).await;
+                    exchange(sender, receiver, 192 * 1024).await;
+                };
+                tokio::select! {
+                    () = busy => {},
+                    _ = &mut up, if upload => panic!(),
+                    _ = &mut down, if !upload => panic!(),
+                }
+                tokio::select! {
+                    () = exchange(sender, receiver, 128 * 1024) => {},
+                    _ = &mut up => panic!(),
+                    _ = &mut down => panic!(),
+                }
+                task.abort();
+            })
+            .await
+            .expect("HTTP/2 credit did not grow beyond 256 KiB without releasing capacity");
+        }
+    }
+
+    #[tokio::test]
+    async fn upload_receives_a_full_window_before_releasing_credit() {
+        let (client, server) = tokio::io::duplex(8192);
+        let task = tokio::spawn(async move {
+            let mut server = H2Server::new(server).await.unwrap();
+            let (request, mut respond) = server.accept().await.unwrap().unwrap();
+            let mut body = request.into_body();
+            let driver =
+                tokio::spawn(async move { while let Some(Ok(_)) = server.accept().await {} });
+            let mut count = 0;
+            while let Some(data) = body.data().await {
+                count += data.unwrap().len();
+            }
+            assert_eq!(count, 256 * 1024);
+            body.flow_control().release_capacity(count).unwrap();
+            respond
+                .send_response(http::Response::new(()), true)
+                .unwrap();
+            driver.abort_handle()
+        });
+        let mut sender = h2::client::handshake(client)
+            .await
+            .map(|(sender, driver)| {
+                tokio::spawn(driver);
+                sender
+            })
+            .unwrap();
+        let (response, mut send) = sender
+            .send_request(
+                http::Request::post("https://up.test/test")
+                    .body(())
+                    .unwrap(),
+                false,
+            )
+            .unwrap();
+        send.send_data(Bytes::from(vec![1; 256 * 1024]), true)
+            .unwrap();
+        let response = tokio::time::timeout(Duration::from_secs(2), response)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(response.status().is_success());
+        task.await.unwrap().abort();
     }
 
     async fn mock_h2() -> Result<h2::client::SendRequest<Bytes>> {

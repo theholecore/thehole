@@ -131,6 +131,16 @@ Use the same names for each leg within a format. The TOML roots are `outbounds.t
 
 Use a positive integer or an ordered range such as `"64-128"`. Use only one positive connection or concurrency cap per leg in Gozar. A zero native XMUX limit leaves that dimension uncapped. Leave generic Mux off. Each endpoint has a separate pool. The server does not require the client to choose a particular padding length.
 
+### Adaptive XMUX and HTTP/2 flow control
+
+The native client tracks HTTP/2 round trips separately on every pooled connection. For each new lease it prefers a healthy connection with fewer active leases, then a shorter round trip. Above twice the best observed latency and 250 ms, the pool aims for half the configured concurrency, rounded up. Above four times the best latency (threshold bounded to 750–2000 ms), it avoids that connection when another one can be used or opened. An outstanding probe counts toward latency. A faster response allows recovery. A fixed connection cap can force sharing when every socket is busy. At most four connection attempts run concurrently per pool.
+
+An active stream stays on its original connection. In packet-up mode the next POST can use a different connection without replaying the previous POST. Upload and download keep separate budgets when using Split-IP. Without an XMUX table that leg uses a dedicated connection.
+
+Each native HTTP/2 receiver starts with 256 KiB per stream and a 1 MiB connection target. After at least 4 KiB of combined HTTP/2 traffic, one PING measures bytes received during a round trip. The next sample waits at least one second after the reply and requires new traffic. Using at least half the stream window doubles it up to 1 MiB. Four successive samples below one eighth halve it down to 256 KiB. The connection target is four times the stream window. These are receive credits. The peer determines credit in the opposite direction.
+
+This applies to XHTTP client and server connections and the authenticated download-to-upload link. The algorithm uses HTTP/2 PING, SETTINGS and WINDOW_UPDATE. Other clients use their own pool and receive-window logic.
+
 ### Managed nodes
 
 With managed `xhttp-pair`, the download node listens on its own `inbounds.transport.path`. Its optional `inbounds.transport.peer.path` selects the upload node's path for authenticated forwarding. A missing peer path uses the local path. Upgrade the download node before configuring different paths. Only the upload node authenticates the end user and records application bytes.
