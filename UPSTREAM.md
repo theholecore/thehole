@@ -1,26 +1,30 @@
 # Upstream and production
 
-This fork tracks [Zurvan-Core/Zurvan](https://github.com/Zurvan-Core/Zurvan). Its default branch is , which keeps the fork's packaging, branding and deployment history.
+This fork follows [Zurvan-Core/Zurvan](https://github.com/Zurvan-Core/Zurvan). The default branch is `production`.
 
 | Branch | Purpose |
 | --- | --- |
-|  | Exact fast-forward mirror of the parent master branch |
-|  | Reviewed integration and RustOps image builds |
-|  | Focused contributions based on the parent master |
-|  | Original deployed source at tag v0.4.0 |
-|  | Snapshot before switching the fork layout |
+| `master` | Fast-forward mirror of the parent master branch |
+| `production` | Reviewed integration, packaging and RustOps deployment |
+| `feature/*` | Focused contributions based on the parent master |
+| `release/v0.4.0` | Original deployment revision at tag v0.4.0 |
+| `archive/pre-upstream` | Snapshot before switching the fork layout |
 
 ## Contributing
 
+```bash
+git fetch upstream master
+git switch --no-track -c feature/short-name upstream/master
+git push -u origin feature/short-name
+```
 
-
-Open the contribution against . Keep fork credentials, deployment files, product names and version bumps out of the change. Fork-only work starts from  and targets this repository.
+Open the contribution against `Zurvan-Core/Zurvan:master`. Keep fork credentials, deployment files, product names and version bumps out of the change. Fork-only work starts from `production` and targets this repository.
 
 ## Daily synchronization
 
-[Upstream sync](https://github.com/theholecore/thehole/actions/workflows/upstream.yml) fetches the parent daily. The mirror only advances by fast-forward. An incoming change is merged in an isolated, read-only test job. If the organization permits Actions to open pull requests, enable the repository variable  to propose successful checks as drafts. No automatic approval or merge is performed. Inspect the tested commit IDs before merging. Changes to workflow files may require a maintainer to fast-forward the mirror using Git.
+[Upstream sync](https://github.com/theholecore/thehole/actions/workflows/upstream.yml) fetches the parent daily. The mirror only advances by fast-forward. An incoming change is merged in an isolated test job with read-only repository access. A separate local timer can open a draft when the tested pair still matches both branch tips. GitHub Actions cannot approve or merge the proposed changes. If a parent workflow changes, a maintainer may need to fast-forward the mirror using Git.
 
-Resolve conflicts on  based on production. Merge the upstream commit into that branch, run the full suite and review the diff against production. Keep the parent commit as an ancestor by using a merge commit. Avoid squashing an upstream synchronization. Keep a single active integration review and refresh it before merging if master advances.
+Resolve conflicts on `codex/integrate-upstream` based on production. Merge the upstream commit into that branch, run the full suite and review the diff against production. Keep the parent commit as an ancestor by using a merge commit. Avoid squashing an upstream synchronization. Keep a single active integration review and refresh it before merging if master advances.
 
 ## Deployment
 

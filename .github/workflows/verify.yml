@@ -12,6 +12,7 @@ permissions:
   contents: read
 jobs:
   test:
+    name: Test ${{ inputs.incoming || github.sha }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
