@@ -77,7 +77,7 @@ Zurvan supports `sing-mux` v1 (`smux`, `yamux`, and `h2mux`) with optional paddi
 
 ## Split XHTTP over HTTP/2
 
-Independent leg settings are available in the development build. See the [paired upgrade checklist](../RELEASE.md#unreleased-split-ip).
+Independent leg settings are available in v0.4.0. See the [paired upgrade checklist](../RELEASE.md#paired-release-v040).
 
 A VLESS outbound can select a second endpoint for the download GET. Keep one session ID and one upload mode (`stream-up` or `packet-up`). Add the following tables to a VLESS outbound with verified TLS configured on the upload endpoint.
 

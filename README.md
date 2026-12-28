@@ -11,11 +11,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/theholecore/thehole/releases/tag/v0.4.0">
+  <a href="https://github.com/theholecore/thehole/releases/latest">
     <img src="https://img.shields.io/github/v/release/theholecore/thehole?style=flat-square&color=007BB5&label=release" alt="Latest Release">
   </a>
-  <a href="https://github.com/theholecore/thehole/actions/workflows/rustops.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/theholecore/thehole/rustops.yml?branch=production&style=flat-square&label=ci" alt="RustOps CI">
+  <a href="https://github.com/theholecore/thehole/actions/workflows/verify.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/theholecore/thehole/verify.yml?event=pull_request&style=flat-square&label=PR%20checks" alt="Production PR checks">
   </a>
   <a href="https://theholecore.github.io">
     <img src="https://img.shields.io/badge/docs-theholecore.github.io-007BB5?style=flat-square" alt="Official Documentation">
@@ -32,7 +32,7 @@
   <a href="https://github.com/theholecore/gozar">
     <img src="https://img.shields.io/badge/panel-Gozar%20v0.4.0-007BB5?style=flat-square" alt="Paired Panel">
   </a>
-  <a href="https://github.com/theholecore/thehole/stargazers">
+  <a href="https://github.com/theholecore/thehole">
     <img src="https://img.shields.io/github/stars/theholecore/thehole?style=flat-square&color=6E6E6E" alt="GitHub Stars">
   </a>
 </p>
@@ -154,7 +154,7 @@ Full bilingual documentation is hosted at **[https://theholecore.github.io](http
 
 ## Security &amp; Contributing
 
-- **Security Policy:** Report vulnerabilities privately via [GitHub Security Advisories](https://github.com/theholecore/thehole/security/advisories/new). See [SECURITY.md](SECURITY.md) for the workspace `unsafe_code` audit scope.
+- **Security Policy:** Follow the [private reporting guidance](SECURITY.md#reporting-a-vulnerability). See [SECURITY.md](SECURITY.md) for the workspace `unsafe_code` audit scope.
 - **Contributing:** Read [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 ---

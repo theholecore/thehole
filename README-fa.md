@@ -13,11 +13,11 @@
 </p>
 
 <p align="center" dir="ltr">
-  <a href="https://github.com/theholecore/thehole/releases/tag/v0.2.0">
+  <a href="https://github.com/theholecore/thehole/releases/latest">
     <img src="https://img.shields.io/github/v/release/theholecore/thehole?style=flat-square&color=007BB5&label=release" alt="Latest Release">
   </a>
-  <a href="https://github.com/theholecore/thehole/actions/workflows/rustops.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/theholecore/thehole/rustops.yml?branch=master&style=flat-square&label=ci" alt="RustOps CI">
+  <a href="https://github.com/theholecore/thehole/actions/workflows/verify.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/theholecore/thehole/verify.yml?event=pull_request&style=flat-square&label=PR%20checks" alt="Production PR checks">
   </a>
   <a href="https://theholecore.github.io/fa/">
     <img src="https://img.shields.io/badge/docs-theholecore.github.io-007BB5?style=flat-square" alt="Official Documentation">
@@ -32,9 +32,9 @@
     <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-6E6E6E?style=flat-square" alt="Platforms">
   </a>
   <a href="https://github.com/theholecore/gozar">
-    <img src="https://img.shields.io/badge/panel-Gozar%20v0.3.0-007BB5?style=flat-square" alt="Paired Panel">
+    <img src="https://img.shields.io/badge/panel-Gozar%20v0.4.0-007BB5?style=flat-square" alt="Paired Panel">
   </a>
-  <a href="https://github.com/theholecore/thehole/stargazers">
+  <a href="https://github.com/theholecore/thehole">
     <img src="https://img.shields.io/github/stars/theholecore/thehole?style=flat-square&color=6E6E6E" alt="GitHub Stars">
   </a>
 </p>
@@ -79,7 +79,7 @@ flowchart LR
 
 ## Split-IP در ساخت توسعه
 
-در [مرجع XHTTP روی HTTP/2](docs/transports-tls.md#split-xhttp-over-http2) نمونهٔ TOML و معادل گزینه‌های XMUX و پدینگ در Xray JSON آمده است. تنظیم مستقل هویت و مسیر دو نود در ساخت محلی آزمایش شده است. پیش از فعال‌سازی، [مراحل ارتقای هماهنگ](RELEASE.md#unreleased-split-ip) را بررسی کنید.
+در [مرجع XHTTP روی HTTP/2](docs/transports-tls.md#split-xhttp-over-http2) نمونهٔ TOML و معادل گزینه‌های XMUX و پدینگ در Xray JSON آمده است. تنظیم مستقل هویت و مسیر دو نود در ساخت محلی آزمایش شده است. پیش از فعال‌سازی، [مراحل ارتقای هماهنگ](RELEASE.md#paired-release-v040) را بررسی کنید.
 
 ## پشتیبانی چندپلتفرمی
 
@@ -113,7 +113,7 @@ bash packaging/package-release.sh
 
 ## امنیت و مشارکت
 
-- **گزارش آسیب‌پذیری:** از طریق [GitHub Security Advisories](https://github.com/theholecore/thehole/security/advisories/new) ([SECURITY.md](SECURITY.md)).
+- **گزارش آسیب‌پذیری:** جزئیات را عمومی نکنید. [راهنمای گزارش محرمانه](SECURITY.md#reporting-a-vulnerability) را بخوانید.
 - **مشارکت:** پیش از ارسال PR، فایل‌های [CONTRIBUTING.md](CONTRIBUTING.md) و [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) را بخوانید.
 
 ---
