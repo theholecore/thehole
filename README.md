@@ -15,7 +15,7 @@
     <img src="https://img.shields.io/github/v/release/theholecore/thehole?style=flat-square&color=007BB5&label=release" alt="Latest Release">
   </a>
   <a href="https://github.com/theholecore/thehole/actions/workflows/rustops.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/theholecore/thehole/rustops.yml?branch=master&style=flat-square&label=ci" alt="RustOps CI">
+    <img src="https://img.shields.io/github/actions/workflow/status/theholecore/thehole/rustops.yml?branch=production&style=flat-square&label=ci" alt="RustOps CI">
   </a>
   <a href="https://theholecore.github.io">
     <img src="https://img.shields.io/badge/docs-theholecore.github.io-007BB5?style=flat-square" alt="Official Documentation">
@@ -42,6 +42,8 @@
 </p>
 
 ---
+
+[Upstream mirror and production workflow](UPSTREAM.md)
 
 ## Table of Contents
 
@@ -93,8 +95,8 @@ flowchart LR
 
 - **Managed SQLite Ledger (`THEHOLE_LEDGER`):** Reserving quota before forwarding and confirming accepted bytes after write ensures crash-safe accounting. Unsettled bytes stay separate from confirmed usage. Policy succession is tracked per node and fails closed on replay or divergence.
 - **Official REALITY Worker (`thehole-reality`):** Build with Go 1.27 via `bash packaging/reality/build.sh` before packaging. The core passes accepted raw TCP connections over a private Unix socket with zero extra listening ports.
-- **[XHTTP Split-IP](docs/transports-tls.md#split-xhttp-over-http2)** uses authenticated HTTP/2 between nodes. Each direction supports separate endpoint identities, paths, XMUX pools and padding. Review the [1,000-account test limits](docs/capacity.md) and the [Gozar setup guide](https://github.com/theholecore/gozar/blob/master/docs/split-ip.md).
-- **Cloudflare Worker over WSS:** Optional `worker-ws` transport authenticating the relay with `THEHOLE_WORKER_TOKEN`. See [Gozar worker/README.md](https://github.com/theholecore/gozar/blob/master/worker/README.md).
+- **[XHTTP Split-IP](docs/transports-tls.md#split-xhttp-over-http2)** uses authenticated HTTP/2 between nodes. Each direction supports separate endpoint identities, paths, XMUX pools and padding. Review the [1,000-account test limits](docs/capacity.md) and the [Gozar setup guide](https://github.com/theholecore/gozar/blob/production/docs/split-ip.md).
+- **Cloudflare Worker over WSS:** Optional `worker-ws` transport authenticating the relay with `THEHOLE_WORKER_TOKEN`. See [Gozar worker/README.md](https://github.com/theholecore/gozar/blob/production/worker/README.md).
 - **Paired Release:** Download [`v0.4.0`](https://github.com/theholecore/thehole/releases/tag/v0.4.0) for Linux x86_64 and read [RELEASE.md](RELEASE.md) for qualification scope and recovery instructions.
 
 ---

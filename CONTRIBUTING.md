@@ -76,7 +76,7 @@ cargo test --workspace --all-targets
 
 ## Pull Request & Commit Guidelines
 
-1. Fork the repository and create a focused branch from `master`.
+1. Fork the repository and create a focused branch from `master` for upstream work or `production` for fork-only changes.
 2. Use **Conventional Commits** (`feat(scope): ...`, `fix(scope): ...`, `perf(scope): ...`, `refactor(scope): ...`, `docs: ...`).
 3. Keep PRs focused on a single protocol, transport, bug fix, or optimization.
 4. Add unit or interoperability tests covering new protocol behaviors, wire framing, or edge cases.
@@ -101,3 +101,7 @@ Do **not** report security vulnerabilities in public issues. Follow [SECURITY.md
 ## License
 
 By contributing to `thehole`, you agree that your contributions will be licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** (see [LICENSE](LICENSE)).
+
+## Branches and upstream review
+
+See [the synchronization guide](UPSTREAM.md) before opening a change.

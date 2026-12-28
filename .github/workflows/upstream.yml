@@ -1,0 +1,80 @@
+name: Upstream sync
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+jobs:
+  mirror:
+    if: github.repository == 'theholecore/thehole' && github.ref == 'refs/heads/production'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: read
+    outputs:
+      head: ${{ steps.sync.outputs.head }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fast-forward the mirror
+        id: sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags https://github.com/Zurvan-Core/Zurvan.git refs/heads/master
+          sha=$(git rev-parse FETCH_HEAD)
+          git merge-base --is-ancestor origin/master "$sha" || {
+            echo "::error::History diverged. Inspect master and its upstream before retrying."
+            exit 1
+          }
+          if [[ $(git rev-parse origin/master) != "$sha" ]]; then
+            git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin "$sha:refs/heads/master"
+          fi
+          echo "Mirror commit $sha" >> "$GITHUB_STEP_SUMMARY"
+          if git merge-base --is-ancestor "$sha" HEAD; then exit 0; fi
+          pending=$(gh pr list -R "$GITHUB_REPOSITORY" --base production --state open --json headRefName --jq '.[] | select(.headRefName=="master" or .headRefName=="codex/integrate-upstream") | .headRefName')
+          if [[ -n "$pending" ]]; then
+            echo "Review pending from $pending. Check for newer upstream commits before merging." >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$pending" != master ]]; then exit 0; fi
+          fi
+          git merge-tree --write-tree HEAD "$sha" || {
+            echo "::error::Merge conflicts require a reviewed integration branch. Production is unchanged."
+            exit 1
+          }
+          echo "head=$sha" >> "$GITHUB_OUTPUT"
+  verify:
+    needs: mirror
+    if: needs.mirror.outputs.head != ''
+    uses: ./.github/workflows/verify.yml
+    permissions:
+      contents: read
+    with:
+      incoming: ${{ needs.mirror.outputs.head }}
+  propose:
+    needs: [mirror, verify]
+    if: vars.AUTO_SYNC_PR == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Propose the tested merge for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ needs.mirror.outputs.head }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/master" --jq .sha)" = "$HEAD_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/production" --jq .sha)" = "$GITHUB_SHA"
+          existing=$(gh pr list -R "$GITHUB_REPOSITORY" --base production --head master --state open --json number --jq length)
+          if [[ "$existing" == 0 ]]; then
+            gh pr create -R "$GITHUB_REPOSITORY" --draft --base production --head master \
+              --title "chore(sync): integrate upstream master" \
+              --body "Review the tested merge of $HEAD_SHA into $GITHUB_SHA. [Checks]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID). Merge with a merge commit to retain upstream ancestry."
+          fi

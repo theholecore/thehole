@@ -1,0 +1,40 @@
+name: Production checks
+on:
+  pull_request:
+    branches: [production]
+  workflow_call:
+    inputs:
+      incoming:
+        type: string
+        required: false
+        default: ''
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check the candidate merge
+        if: inputs.incoming != ''
+        env:
+          INCOMING: ${{ inputs.incoming }}
+        run: |
+          set -euo pipefail
+          [[ "$INCOMING" =~ ^[0-9a-f]{40}$ ]]
+          git -c user.name=CI -c user.email=ci@example.invalid merge --no-ff --no-commit "$INCOMING"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: packaging/reality/go.mod
+          cache-dependency-path: packaging/reality/go.sum
+      - run: go test ./...
+        working-directory: packaging/reality
+      - run: cargo test --workspace --locked
