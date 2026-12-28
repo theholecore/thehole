@@ -47,7 +47,30 @@ jobs:
           docker network create --internal pair
           docker run -d --name thehole --network pair -e DIDVAN_ZURVAN_TOKEN -e THEHOLE_STACK_API=1 -e THEHOLE_LEDGER=/data/core.ledger -v ledger:/data ghcr.io/theholecore/thehole:rustops
           docker exec thehole curl --fail --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:9090/health
+      - name: Package the tested Linux binaries
+        run: |
+          set -euo pipefail
+          mkdir -p target/release
+          for bin in zurvan thehole-reality; do
+            docker cp thehole:/usr/local/bin/"$bin" "target/release/$bin"
+          done
+          docker cp thehole:/usr/share/doc/thehole/REALITY-NOTICES target/release/REALITY-NOTICES
+          bash packaging/package-release.sh dist
+          (cd dist && sha256sum --strict -c SHA256SUMS)
       - name: Publish tested image
         run: |
           docker push ghcr.io/theholecore/thehole:${{ github.sha }}
           docker push ghcr.io/theholecore/thehole:rustops
+      - name: Export a short-lived offline deployment bundle
+        run: |
+          set -euo pipefail
+          docker image inspect ghcr.io/theholecore/thehole:${{ github.sha }} --format '{{.Id}}' > dist/image.id
+          docker save ghcr.io/theholecore/thehole:${{ github.sha }} | gzip -1 > dist/image.tar.gz
+          (cd dist && sha256sum image.tar.gz image.id > deployment.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: thehole-linux-amd64-${{ github.sha }}
+          path: dist/
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
