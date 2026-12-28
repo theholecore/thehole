@@ -1,4 +1,5 @@
 pub mod codec;
+mod datagram;
 pub mod encryption;
 pub mod inbound;
 pub mod outbound;

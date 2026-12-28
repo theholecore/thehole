@@ -233,8 +233,8 @@ impl HappyEyeballsDialer {
         }
     }
 
-    pub async fn connect_tcp(&self, addr: &Address) -> Result<TcpStream> {
-        let targets: Vec<SocketAddr> = match &addr.host {
+    pub async fn resolve_candidates(&self, addr: &Address) -> Result<Vec<SocketAddr>> {
+        Ok(match &addr.host {
             Host::Ip(ip) => vec![SocketAddr::new(*ip, addr.port)],
             Host::Domain(domain) => {
                 let resolved = self.resolver.resolve(domain).await?;
@@ -250,8 +250,11 @@ impl HappyEyeballsDialer {
                     .map(|ip| SocketAddr::new(ip, addr.port))
                     .collect()
             }
-        };
+        })
+    }
 
+    pub async fn connect_tcp(&self, addr: &Address) -> Result<TcpStream> {
+        let targets = self.resolve_candidates(addr).await?;
         if targets.len() == 1 {
             return self.tcp_dialer.connect(targets[0]).await;
         }
@@ -265,20 +268,11 @@ impl HappyEyeballsDialer {
     }
 
     pub async fn resolve_first(&self, addr: &Address) -> Result<SocketAddr> {
-        match &addr.host {
-            Host::Ip(ip) => Ok(SocketAddr::new(*ip, addr.port)),
-            Host::Domain(domain) => {
-                let resolved = self.resolver.resolve(domain).await?;
-                let ordered = order_addresses(&resolved, self.config.strategy);
-                let Some(&ip) = ordered.first() else {
-                    return Err(ZurvanError::InvalidAddress(format!(
-                        "no addresses matching strategy {:?} for '{domain}'",
-                        self.config.strategy
-                    )));
-                };
-                Ok(SocketAddr::new(ip, addr.port))
-            }
-        }
+        self.resolve_candidates(addr)
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| ZurvanError::InvalidAddress("empty DNS response".into()))
     }
 }
 

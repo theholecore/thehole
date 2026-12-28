@@ -208,7 +208,6 @@ pub async fn serve_socks5_stream(
                 stream,
                 peer_addr,
                 local_ip,
-                dest,
                 inbound_tag,
                 authed_user,
                 handler,
@@ -235,7 +234,6 @@ async fn handle_udp_associate(
     mut stream: BoxedStream,
     peer_addr: SocketAddr,
     local_ip: IpAddr,
-    dest: Address,
     inbound_tag: &str,
     authed_user: Option<String>,
     handler: &Arc<dyn SessionHandler>,
@@ -254,7 +252,8 @@ async fn handle_udp_associate(
         client_udp_addr: Mutex::new(None),
     });
 
-    let mut meta = SessionMeta::new(Network::Udp, peer_addr, dest, inbound_tag);
+    let unspecified = Address::from_socket_addr(SocketAddr::from(([0, 0, 0, 0], 0)));
+    let mut meta = SessionMeta::new(Network::Udp, peer_addr, unspecified, inbound_tag);
     if let Some(user) = authed_user {
         meta = meta.with_user(user);
     }

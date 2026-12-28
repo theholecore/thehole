@@ -1,16 +1,14 @@
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf, ReadHalf, WriteHalf};
-use tokio::sync::Mutex;
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use zurvan_common::{
-    Address, BoxFuture, BoxedPacketConn, BoxedStream, Outbound, PacketConn, ProxyStream, Result,
-    SessionMeta, ZurvanError,
+    BoxFuture, BoxedPacketConn, BoxedStream, Outbound, ProxyStream, Result, SessionMeta,
+    ZurvanError,
 };
 use zurvan_tls::{
     BrowserProfile, RealityClient, RealityClientConfig, TlsDirectBypass, UtlsClient,
@@ -447,18 +445,23 @@ impl VlessOutbound {
 
     async fn dial_udp_inner(&self, meta: &SessionMeta) -> Result<BoxedPacketConn> {
         let (mut transport_stream, _, _, _, _) = self.dial_transport_inner().await?;
+        let fixed = (meta.destination.port != 0).then(|| meta.destination.clone());
         let req = VlessRequest {
             uuid: self.config.uuid,
             addons: VlessAddons::default(),
-            command: VlessCommand::Udp,
-            destination: Some(meta.destination.clone()),
+            command: if fixed.is_some() {
+                VlessCommand::Udp
+            } else {
+                VlessCommand::Mux
+            },
+            destination: fixed.clone(),
         };
         write_vless_request(&mut transport_stream, &req).await?;
         transport_stream.flush().await?;
         let vless_stream: BoxedStream = Box::new(VlessClientStream::new(transport_stream));
-        Ok(Box::new(VlessUdpPacketConn::new(
+        Ok(Box::new(super::datagram::Datagrams::client(
             vless_stream,
-            meta.destination.clone(),
+            fixed,
         )))
     }
 }
@@ -474,68 +477,6 @@ impl Outbound for VlessOutbound {
 
     fn dial_udp<'a>(&'a self, meta: &'a SessionMeta) -> BoxFuture<'a, Result<BoxedPacketConn>> {
         Box::pin(async move { self.dial_udp_inner(meta).await })
-    }
-}
-
-struct VlessUdpPacketConn {
-    reader: Mutex<ReadHalf<BoxedStream>>,
-    writer: Mutex<WriteHalf<BoxedStream>>,
-    destination: Address,
-}
-
-impl VlessUdpPacketConn {
-    fn new(stream: BoxedStream, destination: Address) -> Self {
-        let (r, w) = tokio::io::split(stream);
-        Self {
-            reader: Mutex::new(r),
-            writer: Mutex::new(w),
-            destination,
-        }
-    }
-}
-
-impl PacketConn for VlessUdpPacketConn {
-    fn recv_from<'a>(&'a self, buf: &'a mut [u8]) -> BoxFuture<'a, Result<(usize, Address)>> {
-        Box::pin(async move {
-            let mut r = self.reader.lock().await;
-            let mut len_buf = [0_u8; 2];
-            r.read_exact(&mut len_buf).await?;
-            let pkt_len = usize::from(u16::from_be_bytes(len_buf));
-            if pkt_len > buf.len() {
-                let mut tmp = vec![0_u8; pkt_len];
-                r.read_exact(&mut tmp).await?;
-                buf.copy_from_slice(&tmp[..buf.len()]);
-                return Ok((buf.len(), self.destination.clone()));
-            }
-            r.read_exact(&mut buf[..pkt_len]).await?;
-            Ok((pkt_len, self.destination.clone()))
-        })
-    }
-
-    fn send_to<'a>(&'a self, buf: &'a [u8], _target: &'a Address) -> BoxFuture<'a, Result<usize>> {
-        Box::pin(async move {
-            let len = u16::try_from(buf.len())
-                .map_err(|_| ZurvanError::Protocol("VLESS UDP packet exceeds 64 KiB".to_owned()))?;
-            let mut frame = Vec::with_capacity(2 + buf.len());
-            frame.extend_from_slice(&len.to_be_bytes());
-            frame.extend_from_slice(buf);
-            let mut w = self.writer.lock().await;
-            w.write_all(&frame).await?;
-            w.flush().await?;
-            Ok(buf.len())
-        })
-    }
-
-    fn local_addr(&self) -> Result<SocketAddr> {
-        Ok(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0))
-    }
-
-    fn close(&self) -> BoxFuture<'_, Result<()>> {
-        Box::pin(async move {
-            let mut w = self.writer.lock().await;
-            let _ = w.shutdown().await;
-            Ok(())
-        })
     }
 }
 
