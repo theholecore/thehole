@@ -65,6 +65,10 @@ func socket(fd int) (net.Conn, error) {
 	return net.FileConn(f)
 }
 
+func copyStream(dst io.Writer, src io.Reader) (int64, error) {
+	return io.CopyBuffer(struct{ io.Writer }{dst}, struct{ io.Reader }{src}, make([]byte, 16*1024))
+}
+
 func serve(cfg *reality.Config, wire, local net.Conn) {
 	defer wire.Close()
 	defer local.Close()
@@ -82,7 +86,7 @@ func serve(cfg *reality.Config, wire, local net.Conn) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, e := io.Copy(secure, local)
+		_, e := copyStream(secure, local)
 		if e != nil {
 			wire.Close()
 			return
@@ -90,7 +94,7 @@ func serve(cfg *reality.Config, wire, local net.Conn) {
 		secure.CloseWrite()
 		wire.SetReadDeadline(time.Now().Add(30 * time.Second))
 	}()
-	_, _ = io.Copy(local, secure)
+	_, _ = copyStream(local, secure)
 	local.Close()
 	wire.Close()
 	<-done

@@ -1,7 +1,7 @@
 name: RustOps image
 on:
   push:
-    branches: [master, codex/worker-ingress]
+    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   publish:
-    if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/codex/worker-ingress' || github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -35,7 +35,9 @@ jobs:
           tags: |
             ghcr.io/theholecore/thehole:rustops
             ghcr.io/theholecore/thehole:${{ github.sha }}
-          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Check container readiness

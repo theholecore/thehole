@@ -1,6 +1,6 @@
-## Unreleased Split-IP
+## Paired release v0.4.0
 
-Local debug builds passed the two-node XHTTP checks in both upload modes. Independent options require matching Gozar, agents and cores. The archived release below predates these additions.
+Use Gozar v0.4.0 and the Linux x86_64 bundle including the matching REALITY worker. Verify SHA256SUMS before extracting. Pin the RustOps images by commit and back up the ledger and panel database before upgrading. Check [capacity measurements](docs/capacity.md) for the scope of the isolated test. The tests do not certify a production capacity limit.
 
 Stage both nodes with shared settings first. After enabling [independent settings](docs/transports-tls.md#split-xhttp-over-http2), verify policy confirmation, client imports, a transfer and one usage record on the upload owner. Restart the download core and reconnect. Before downgrading, revert to the shared port, path and identity, clear unsupported options, confirm both nodes and refresh client profiles. Keep the current usage ledger. Packaged upgrade and rollback tests remain open.
 

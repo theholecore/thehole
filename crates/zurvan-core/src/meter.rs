@@ -1,6 +1,9 @@
+mod profile;
+mod writer;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use writer::Operation;
 
 use rusqlite::{Connection, params};
 use serde::Deserialize;
@@ -39,6 +42,8 @@ struct Lease {
 
 pub struct Meter {
     db: Mutex<Connection>,
+    profile: profile::Profile,
+    writer: tokio::sync::mpsc::Sender<writer::Request>,
     _owner: Option<std::fs::File>,
     maximum: u64,
     ledger: uuid::Uuid,
@@ -172,6 +177,8 @@ impl Meter {
             _owner: owner,
             maximum,
             db: Mutex::new(db),
+            profile: profile::Profile::from_env(),
+            writer: writer::start()?,
             ledger: id.parse().map_err(failed)?,
             lease: RwLock::new(lease),
             update: tokio::sync::Mutex::new(None),
@@ -307,13 +314,17 @@ impl Meter {
                 .map_err(failed)?;
             rows.collect::<rusqlite::Result<Vec<_>>>().map_err(failed)
         };
-        Ok(serde_json::json!({
+        let mut report = serde_json::json!({
             "runtime_id":self.ledger, "durable":true,
             "applied_lease": Self::applied_lease(&db)?,
             "users":collect("SELECT account||'/'||epoch,up,down,(reserved+99)/100 FROM charges")?,
             "raw_users":collect("SELECT account||'/'||epoch,sum(up),sum(down),sum(pending) FROM usage GROUP BY account,epoch")?,
             "inbounds":collect("SELECT tag,sum(up),sum(down),sum(pending) FROM usage GROUP BY tag")?
-        }))
+        });
+        if let Some(profile) = self.profile.snapshot(&db) {
+            report["meter_profile"] = profile;
+        }
+        Ok(report)
     }
 }
 
@@ -327,11 +338,10 @@ impl Permit {
     }
 
     pub(crate) async fn reserve(&self, len: usize, whole: bool) -> Result<Reservation> {
-        let permit = self.clone();
         let wanted = i64::try_from(len).map_err(failed)?;
-        tokio::task::spawn_blocking(move || permit.reserve_sync(wanted, whole))
-            .await
-            .map_err(failed)?
+        self.submit(Operation::Reserve { wanted, whole })
+            .await?
+            .ok_or_else(|| failed("missing reservation"))
     }
 
     pub(crate) async fn check_admission(&self) -> Result<()> {
@@ -339,16 +349,14 @@ impl Permit {
         if grant.limit.is_none() && grant.raw_limit.is_none() {
             return Ok(());
         }
-        let permit = self.clone();
-        tokio::task::spawn_blocking(move || {
-            let db = permit.meter.db.lock().map_err(failed)?;
-            if permit.available(&db, &permit.check()?, 1)? < 1 {
-                return Err(failed("quota exhausted"));
-            }
-            Ok(())
-        })
-        .await
-        .map_err(failed)?
+        self.submit(Operation::Admit).await.map(|_| ())
+    }
+
+    fn admit_sync(&self, db: &Connection) -> Result<()> {
+        if self.available(db, &self.check()?, 1)? < 1 {
+            return Err(failed("quota exhausted"));
+        }
+        Ok(())
     }
 
     fn available(&self, db: &Connection, grant: &Grant, wanted: i64) -> Result<i64> {
@@ -374,11 +382,7 @@ impl Permit {
         Ok(n)
     }
 
-    fn reserve_sync(&self, wanted: i64, whole: bool) -> Result<Reservation> {
-        let mut db = self.meter.db.lock().map_err(failed)?;
-        let tx = db
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(failed)?;
+    fn reserve_sync(&self, tx: &Connection, wanted: i64, whole: bool) -> Result<Reservation> {
         let grant = self.check()?;
         let key = self.account.to_string();
         let epoch = self.epoch.to_string();
@@ -388,7 +392,7 @@ impl Permit {
             params![key, epoch],
         )
         .map_err(failed)?;
-        let n = self.available(&tx, &grant, wanted)?;
+        let n = self.available(tx, &grant, wanted)?;
         if n <= 0 || (whole && n < wanted) {
             return Err(failed("quota exhausted"));
         }
@@ -406,7 +410,6 @@ impl Permit {
             params![key, epoch, self.tag, n],
         )
         .map_err(failed)?;
-        tx.commit().map_err(failed)?;
         Ok(Reservation {
             size: usize::try_from(n).map_err(failed)?,
             rate,
@@ -422,47 +425,56 @@ impl Permit {
         if written > reservation.size {
             return Err(failed("invalid settlement"));
         }
-        let permit = self.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut db = permit.meter.db.lock().map_err(failed)?;
-            let tx = db.transaction().map_err(failed)?;
-            let key = permit.account.to_string();
-            let epoch = permit.epoch.to_string();
-            let rate = i64::from(reservation.rate);
-            let cost = i64::try_from(written).map_err(failed)? * rate;
-            let reserved = i64::try_from(reservation.size).map_err(failed)? * rate;
-            if tx
-                .execute(
-                    "UPDATE usage SET pending=pending-?1, up=up+?2, down=down+?3
+        self.submit(Operation::Settle {
+            ticket: reservation,
+            written,
+            up,
+        })
+        .await
+        .map(|_| ())
+    }
+
+    fn settle_sync(
+        &self,
+        tx: &Connection,
+        reservation: &Reservation,
+        written: usize,
+        up: bool,
+    ) -> Result<()> {
+        let key = self.account.to_string();
+        let epoch = self.epoch.to_string();
+        let rate = i64::from(reservation.rate);
+        let cost = i64::try_from(written).map_err(failed)? * rate;
+        let reserved = i64::try_from(reservation.size).map_err(failed)? * rate;
+        if tx
+            .execute(
+                "UPDATE usage SET pending=pending-?1, up=up+?2, down=down+?3
                 WHERE account=?4 AND epoch=?5 AND tag=?6",
-                    params![
-                        reservation.size,
-                        if up { written } else { 0 },
-                        if up { 0 } else { written },
-                        key,
-                        epoch,
-                        permit.tag
-                    ],
-                )
-                .map_err(failed)?
-                != 1
-                || tx
-                    .execute(
-                        "UPDATE charges SET reserved=reserved-?1,
+                params![
+                    reservation.size,
+                    if up { written } else { 0 },
+                    if up { 0 } else { written },
+                    key,
+                    epoch,
+                    self.tag
+                ],
+            )
+            .map_err(failed)?
+            != 1
+            || tx
+                .execute(
+                    "UPDATE charges SET reserved=reserved-?1,
                 up=up+CASE WHEN ?2 THEN (fraction+?3)/100 ELSE 0 END,
                 down=down+CASE WHEN ?2 THEN 0 ELSE (fraction+?3)/100 END,
                 fraction=(fraction+?3)%100 WHERE account=?4 AND epoch=?5",
-                        params![reserved, up, cost, key, epoch],
-                    )
-                    .map_err(failed)?
-                    != 1
-            {
-                return Err(failed("lost reservation"));
-            }
-            tx.commit().map_err(failed)
-        })
-        .await
-        .map_err(failed)?
+                    params![reserved, up, cost, key, epoch],
+                )
+                .map_err(failed)?
+                != 1
+        {
+            return Err(failed("lost reservation"));
+        }
+        Ok(())
     }
 
     async fn transfer(
@@ -472,7 +484,8 @@ impl Permit {
         counters: &TrafficCounters,
         up: bool,
     ) -> Result<()> {
-        let mut buf = vec![0_u8; 65536];
+        const MAX_BUFFER: usize = 64 * 1024;
+        let mut buf = vec![0_u8; 8 * 1024];
         loop {
             let count = reader.read(&mut buf).await?;
             if count == 0 {
@@ -498,6 +511,9 @@ impl Permit {
                 offset += sent;
             }
             writer.flush().await?;
+            if count == buf.len() && count < MAX_BUFFER {
+                buf.resize((count * 2).min(MAX_BUFFER), 0);
+            }
         }
     }
 
@@ -554,6 +570,306 @@ impl std::fmt::Debug for Policy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn start_together<F: Future>(permit: &Permit, operations: &mut [std::pin::Pin<Box<F>>]) {
+        let _db = permit.meter.db.lock().unwrap();
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        for operation in operations {
+            assert!(operation.as_mut().poll(&mut cx).is_pending());
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_writes_share_wal_frames_and_publish_only_durable_balances() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ledger");
+        let p = funded(Connection::open(&path).unwrap(), 48);
+        let reader = Connection::open(&path).unwrap();
+        reader
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+            .unwrap();
+        let mut requests: Vec<_> = (0..24).map(|_| Box::pin(p.reserve(2, true))).collect();
+        start_together(&p, &mut requests);
+        let mut tickets = Vec::new();
+        for r in requests {
+            tickets.push(r.await.unwrap());
+        }
+        let pending = || {
+            reader
+                .query_row("SELECT pending, up FROM usage", [], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+                })
+                .unwrap()
+        };
+        assert_eq!(pending(), (48, 0));
+        let mut writes: Vec<_> = tickets
+            .into_iter()
+            .map(|r| Box::pin(p.settle(r, 1, true)))
+            .collect();
+        start_together(&p, &mut writes);
+        for w in writes {
+            w.await.unwrap();
+        }
+        assert_eq!(pending(), (0, 24));
+        let frames: i64 = reader
+            .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| row.get(1))
+            .unwrap();
+        assert_eq!(frames, 4, "two pages each for reservation and settlement");
+    }
+
+    #[tokio::test]
+    async fn failed_usage_update_cannot_consume_sibling_quota() {
+        let p = funded(Connection::open_in_memory().unwrap(), 10);
+        p.meter.db.lock().unwrap().execute_batch(
+            "CREATE TRIGGER reject_three BEFORE INSERT ON usage WHEN NEW.pending=3 BEGIN SELECT RAISE(FAIL,'blocked'); END;"
+        ).unwrap();
+        let mut requests = [Box::pin(p.reserve(3, true)), Box::pin(p.reserve(10, true))];
+        start_together(&p, &mut requests);
+        let [bad, good] = requests;
+        assert!(bad.await.is_err());
+        let ticket = good.await.unwrap();
+        assert_eq!(p.meter.snapshot().unwrap()["users"][0]["unsettled"], 10);
+        p.settle(ticket, 10, true).await.unwrap();
+        assert!(p.reserve(1, true).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn failed_commit_cannot_acknowledge_any_reservation() {
+        let p = funded(Connection::open_in_memory().unwrap(), 10);
+        p.meter.db.lock().unwrap().execute_batch(
+            "PRAGMA foreign_keys=ON;
+             CREATE TABLE parent(id INTEGER PRIMARY KEY);
+             CREATE TABLE child(id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED);
+             CREATE TRIGGER reject_commit AFTER INSERT ON usage BEGIN INSERT INTO child VALUES(1); END;"
+        ).unwrap();
+        let mut requests = [Box::pin(p.reserve(3, true)), Box::pin(p.reserve(7, true))];
+        start_together(&p, &mut requests);
+        for request in requests {
+            assert!(request.await.is_err());
+        }
+        let snapshot = p.meter.snapshot().unwrap();
+        assert_eq!(snapshot["users"], serde_json::json!([]));
+        assert_eq!(snapshot["raw_users"], serde_json::json!([]));
+    }
+
+    #[tokio::test]
+    async fn cancellation_skips_unstarted_reserves_but_finishes_submitted_settlements() {
+        let p = funded(Connection::open_in_memory().unwrap(), 10);
+        let ticket = p.reserve(5, true).await.unwrap();
+        {
+            let _db = p.meter.db.lock().unwrap();
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(
+                Box::pin(p.reserve(5, true))
+                    .as_mut()
+                    .poll(&mut cx)
+                    .is_pending()
+            );
+            assert!(
+                Box::pin(p.settle(ticket, 4, true))
+                    .as_mut()
+                    .poll(&mut cx)
+                    .is_pending()
+            );
+        }
+        let last = p.reserve(6, true).await.unwrap();
+        p.settle(last, 6, false).await.unwrap();
+        let report = p.meter.snapshot().unwrap();
+        assert_eq!(report["users"][0]["unsettled"], 0);
+        assert_eq!(report["users"][0]["bytes_up"], 4);
+        assert_eq!(report["users"][0]["bytes_down"], 6);
+    }
+
+    #[tokio::test]
+    async fn process_kill_preserves_acknowledged_writes_and_pending_quota() {
+        if let Some(path) = std::env::var_os("ZURVAN_CHILD_LEDGER_TEST") {
+            let path = std::path::PathBuf::from(path);
+            let p = funded(Connection::open(&path).unwrap(), 64);
+            let mut requests: Vec<_> = (0..8).map(|_| Box::pin(p.reserve(8, true))).collect();
+            start_together(&p, &mut requests);
+            let mut tickets = Vec::new();
+            for r in requests {
+                tickets.push(r.await.unwrap());
+            }
+            let mut writes: Vec<_> = tickets
+                .into_iter()
+                .take(7)
+                .map(|r| Box::pin(p.settle(r, 7, true)))
+                .collect();
+            start_together(&p, &mut writes);
+            for w in writes {
+                w.await.unwrap();
+            }
+            std::fs::write(path.with_extension("ready"), b"").unwrap();
+            std::thread::sleep(Duration::from_secs(30));
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ledger");
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "meter::tests::process_kill_preserves_acknowledged_writes_and_pending_quota",
+            ])
+            .env("ZURVAN_CHILD_LEDGER_TEST", &path)
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        while !path.with_extension("ready").exists() && start.elapsed() < Duration::from_secs(10) {
+            assert!(child.try_wait().unwrap().is_none());
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        child.kill().unwrap();
+        assert!(!child.wait().unwrap().success());
+        assert!(path.with_extension("ready").exists());
+        let reopened = Meter::open(Connection::open(path).unwrap()).unwrap();
+        let report = reopened.snapshot().unwrap();
+        assert_eq!(report["raw_users"], report["users"]);
+        assert_eq!(report["users"][0]["bytes_up"], 49);
+        assert_eq!(report["users"][0]["unsettled"], 8);
+    }
+
+    #[test]
+    fn saturated_meter_progresses_without_blocking_pool_capacity() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .enable_time()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let p = funded(Connection::open_in_memory().unwrap(), 300);
+            let mut tickets = Vec::new();
+            for _ in 0..270 {
+                tickets.push(p.reserve(1, true).await.unwrap());
+            }
+            let (release, wait) = std::sync::mpsc::channel::<()>();
+            let (started, ready) = tokio::sync::oneshot::channel();
+            let blocker = tokio::task::spawn_blocking(move || {
+                started.send(()).unwrap();
+                let _ = wait.recv_timeout(Duration::from_secs(8));
+            });
+            ready.await.unwrap();
+            let mut writes: Vec<_> = tickets
+                .into_iter()
+                .map(|r| Box::pin(p.settle(r, 1, true)))
+                .collect();
+            start_together(&p, &mut writes);
+            drop(writes);
+            let progress = tokio::time::timeout(Duration::from_secs(3), async {
+                p.check_admission().await.unwrap();
+                while p.meter.snapshot().unwrap()["users"][0]["unsettled"] != 0 {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await;
+            drop(release);
+            blocker.await.unwrap();
+            assert!(progress.is_ok());
+            assert_eq!(p.meter.snapshot().unwrap()["users"][0]["bytes_up"], 270);
+        });
+    }
+
+    #[tokio::test]
+    async fn saturated_queue_keeps_cancelled_settlements_and_enforces_both_caps() {
+        let p = funded(Connection::open_in_memory().unwrap(), 270);
+        let mut tickets = Vec::new();
+        for _ in 0..270 {
+            tickets.push(p.reserve(1, true).await.unwrap());
+        }
+        let mut settlements: Vec<_> = tickets
+            .into_iter()
+            .map(|r| Box::pin(p.settle(r, 1, true)))
+            .collect();
+        start_together(&p, &mut settlements);
+        drop(settlements);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while p.meter.snapshot().unwrap()["users"][0]["unsettled"] != 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let report = p.meter.snapshot().unwrap();
+        assert_eq!(report["raw_users"], report["users"]);
+        assert_eq!(report["users"][0]["bytes_up"], 270);
+        assert!(p.reserve(1, true).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn growing_transfer_preserves_bytes_and_quota() {
+        let data: Vec<u8> = (0..=255).cycle().take(196_611).collect();
+        let p = funded(Connection::open_in_memory().unwrap(), data.len() as i64);
+        let counters = TrafficCounters::default();
+        let mut out = Vec::new();
+        p.transfer(data.as_slice(), &mut out, &counters, true)
+            .await
+            .unwrap();
+        assert_eq!(out.len(), data.len());
+        assert_eq!(out, data);
+        assert_eq!(counters.snapshot().bytes_up, data.len() as u64);
+        assert_eq!(counters.snapshot().packets_up, 6);
+        assert!(p.check_admission().await.is_err());
+        let usage = p.meter.snapshot().unwrap();
+        assert_eq!(usage["users"][0]["bytes_up"], data.len());
+        assert_eq!(usage["users"][0]["unsettled"], 0);
+    }
+
+    fn funded(db: Connection, budget: i64) -> Permit {
+        let meter = Meter::open(db).unwrap();
+        let account = uuid::Uuid::new_v4();
+        let epoch = uuid::Uuid::new_v4();
+        let grant = Grant {
+            account,
+            epoch,
+            limit: Some(budget),
+            expires: None,
+            inbounds: vec!["lab".into()],
+            rates: BTreeMap::new(),
+            raw_limit: Some(budget),
+        };
+        meter
+            .install(Policy {
+                previous_lease: uuid::Uuid::nil(),
+                lease_id: uuid::Uuid::new_v4(),
+                ledger: meter.ledger,
+                config_toml: String::new(),
+                until: now().unwrap() + 100,
+                grants: BTreeMap::from([("test".into(), grant)]),
+            })
+            .unwrap();
+        Permit {
+            meter,
+            user: "test".into(),
+            tag: "lab".into(),
+            account,
+            epoch,
+        }
+    }
+
+    #[tokio::test]
+    async fn meter_profile_tracks_durable_operations() {
+        let dir = tempfile::tempdir().unwrap();
+        let permit = funded(Connection::open(dir.path().join("ledger")).unwrap(), 10);
+        let ticket = permit.reserve(8, true).await.unwrap();
+        permit.settle(ticket, 5, true).await.unwrap();
+        let report = permit.meter.snapshot().unwrap();
+        if std::env::var("THEHOLE_METER_PROFILE").as_deref() != Ok("1") {
+            assert!(report.get("meter_profile").is_none());
+            return;
+        }
+        let profile = &report["meter_profile"];
+        for phase in ["reserve", "settle", "lock", "begin", "sql", "commit"] {
+            let count = if matches!(phase, "reserve" | "settle") {
+                1
+            } else {
+                2
+            };
+            assert_eq!(profile[phase]["count"], count, "{phase}");
+            assert!(profile[phase]["total_ns"].as_u64().unwrap() > 0);
+        }
+        assert_eq!(profile["journal"], "wal");
+        assert_eq!(profile["synchronous"], 2);
+    }
+
     #[test]
     fn offline_recovery_is_bounded_and_bound_to_config_and_history() {
         let config = r#"[[outbounds]]

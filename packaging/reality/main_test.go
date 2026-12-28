@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"net"
 	"path/filepath"
 	"testing"
@@ -41,5 +43,28 @@ func TestSettings(t *testing.T) {
 	encode()
 	if _, err := configure(reader); err == nil {
 		t.Fatal("missing short IDs accepted")
+	}
+}
+
+type boundedWriter struct {
+	bytes.Buffer
+	max int
+}
+
+func (w *boundedWriter) Write(b []byte) (int, error) {
+	w.max = max(w.max, len(b))
+	return w.Buffer.Write(b)
+}
+
+func TestCopyStream(t *testing.T) {
+	payload := bytes.Repeat([]byte{0, 1, 2}, 100001)
+	var w boundedWriter
+	n, err := copyStream(&w, bytes.NewReader(payload))
+	if err != nil || n != int64(len(payload)) || !bytes.Equal(w.Bytes(), payload) || w.max != 16*1024 {
+		t.Fatalf("copied %d bytes, largest write %d, error %v", n, w.max, err)
+	}
+	n, err = copyStream(io.Discard, bytes.NewReader(nil))
+	if err != nil || n != 0 {
+		t.Fatal("empty stream")
 	}
 }
