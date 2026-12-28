@@ -115,9 +115,24 @@ impl CircuitBreaker {
     }
 }
 
-fn counts_as_failure(err: &ZurvanError) -> bool {
-    !matches!(err, ZurvanError::DestinationRejected(_) | ZurvanError::Cancelled
-        | ZurvanError::Closed(_) | ZurvanError::InvalidAddress(_) | ZurvanError::LimitExceeded(_))
+pub fn should_trip_circuit_breaker(err: &ZurvanError) -> bool {
+    match err {
+        ZurvanError::DestinationRejected(_)
+        | ZurvanError::Cancelled
+        | ZurvanError::Closed(_)
+        | ZurvanError::InvalidAddress(_)
+        | ZurvanError::LimitExceeded(_) => false,
+        ZurvanError::Protocol(message) => {
+            if message.starts_with("SOCKS5 UDP ASSOCIATE rejected") {
+                return false;
+            }
+            !matches!(
+                message.strip_prefix("SOCKS5 CONNECT failed with reply code "),
+                Some("0x02" | "0x03" | "0x04" | "0x05" | "0x06" | "0x07" | "0x08")
+            )
+        }
+        _ => true,
+    }
 }
 
 pub struct OutboundManager {
@@ -236,7 +251,7 @@ impl OutboundManager {
             }
             Err(err) => {
                 if let Some(b) = &breaker
-                    && counts_as_failure(&err)
+                    && should_trip_circuit_breaker(&err)
                 {
                     b.record_failure(Instant::now());
                 }
@@ -252,7 +267,7 @@ impl OutboundManager {
                 continue;
             };
             match ob.dial_udp(meta).await {
-                Err(err) if counts_as_failure(&err) => last = err,
+                Err(err) if should_trip_circuit_breaker(&err) => last = err,
                 result => return result,
             }
         }
@@ -278,7 +293,7 @@ impl OutboundManager {
             }
             Err(err) => {
                 if let Some(b) = &breaker
-                    && counts_as_failure(&err)
+                    && should_trip_circuit_breaker(&err)
                 {
                     b.record_failure(Instant::now());
                 }
@@ -478,7 +493,7 @@ impl Outbound for FallbackOutbound {
             for member in &self.members {
                 match self.manager.dial_tcp_checked(member, meta).await {
                     Ok(stream) => return Ok(stream),
-                    Err(err) if !counts_as_failure(&err) => return Err(err),
+                    Err(err) if !should_trip_circuit_breaker(&err) => return Err(err),
                     Err(err) => last_err = Some(err),
                 }
             }
@@ -589,7 +604,7 @@ impl Outbound for UrlTestOutbound {
         Box::pin(async move {
             let target = self.active();
             let original = match self.manager.dial_tcp_checked(&target, meta).await {
-                Err(err) if counts_as_failure(&err) && self.manager.breaker(&target).is_some() => err,
+                Err(err) if should_trip_circuit_breaker(&err) && self.manager.breaker(&target).is_some() => err,
                 other => return other,
             };
             for tag in &self.members {
@@ -601,7 +616,7 @@ impl Outbound for UrlTestOutbound {
                         self.active.store(Arc::new(tag.clone()));
                         return Ok(stream);
                     }
-                    Err(err) if !counts_as_failure(&err) => return Err(err),
+                    Err(err) if !should_trip_circuit_breaker(&err) => return Err(err),
                     Err(_) => {}
                 }
             }
@@ -1230,10 +1245,34 @@ mod resilience {
     #[test]
     fn only_proxy_errors_trip() {
         for code in 2..=8 {
-            assert!(!counts_as_failure(&ZurvanError::DestinationRejected(code)));
+            assert!(!should_trip_circuit_breaker(&ZurvanError::DestinationRejected(code)));
         }
-        assert!(!counts_as_failure(&ZurvanError::Cancelled));
-        assert!(!counts_as_failure(&ZurvanError::Closed("client")));
-        assert!(counts_as_failure(&ZurvanError::Io(std::io::ErrorKind::ConnectionRefused.into())));
+        assert!(!should_trip_circuit_breaker(&ZurvanError::Cancelled));
+        assert!(!should_trip_circuit_breaker(&ZurvanError::Closed("client")));
+        assert!(should_trip_circuit_breaker(&ZurvanError::Io(std::io::ErrorKind::ConnectionRefused.into())));
+    }
+}
+
+#[cfg(test)]
+mod circuit_breaker_filter_tests {
+    use super::*;
+
+    #[test]
+    fn udp_associate_and_destination_socks_errors_do_not_trip_breaker() {
+        assert!(!should_trip_circuit_breaker(&ZurvanError::Protocol(
+            "SOCKS5 UDP ASSOCIATE rejected (REP=0x07)".into()
+        )));
+        assert!(!should_trip_circuit_breaker(&ZurvanError::Protocol(
+            "SOCKS5 CONNECT failed with reply code 0x04".into()
+        )));
+        assert!(!should_trip_circuit_breaker(&ZurvanError::Protocol(
+            "SOCKS5 CONNECT failed with reply code 0x05".into()
+        )));
+        assert!(should_trip_circuit_breaker(&ZurvanError::Protocol(
+            "SOCKS5 CONNECT failed with reply code 0x01".into()
+        )));
+        assert!(should_trip_circuit_breaker(&ZurvanError::Other(
+            "upstream proxy connection refused".into()
+        )));
     }
 }

@@ -4999,3 +4999,22 @@ mod split_security_tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod missing_ruleset_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_rule_when_referenced_ruleset_failed_to_load() {
+        let rule = RouteRuleConfig {
+            rule_set: vec!["iran-security".to_owned()],
+            outbound: "block".to_owned(),
+            ..RouteRuleConfig::default()
+        };
+        let loaded: BTreeMap<String, Arc<MmapRuleSet>> = BTreeMap::new();
+        assert!(
+            compile_rule_spec(&rule, &loaded).is_err(),
+            "rule referencing missing rule-set must not degrade to match-all"
+        );
+    }
+}
