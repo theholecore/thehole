@@ -69,13 +69,9 @@ impl Inbound for HttpInbound {
             let listener =
                 TcpListenerFactory::new(self.listener_options.clone()).bind_tokio(self.listen)?;
 
-            loop {
-                tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => break,
-                    accept = listener.accept() => {
-                        let (stream, peer) = accept?;
-                        let _ = stream.set_nodelay(true);
+            let mut acceptor = zurvan_common::TcpAcceptor::new(&self.tag);
+            while let Some((stream, peer)) = acceptor.accept(&listener, &cancel).await {
+                let _ = stream.set_nodelay(true);
                         let tag = self.tag.clone();
                         let auth = Arc::clone(&self.auth);
                         let handler = Arc::clone(&self.handler);
@@ -94,8 +90,6 @@ impl Inbound for HttpInbound {
                                 tracing::debug!("[{tag}] from {peer} closed: {err}");
                             }
                         });
-                    }
-                }
             }
             Ok(())
         })

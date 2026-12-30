@@ -184,12 +184,9 @@ impl VlessInbound {
         let xhttp_registry =
             zurvan_transport::XhttpSessionRegistry::new(zurvan_transport::XhttpConfig::default());
 
-        loop {
-            tokio::select! {
-                () = cancel.cancelled() => break,
-                res = listener.accept() => {
-                    let (tcp, peer) = res?;
-                    let _ = tcp.set_nodelay(true);
+        let mut acceptor = zurvan_common::TcpAcceptor::new(&self.tag);
+        while let Some((tcp, peer)) = acceptor.accept(&listener, &cancel).await {
+            let _ = tcp.set_nodelay(true);
                     let tag = self.tag.clone();
                     let users = Arc::clone(&self.users);
                     let security = Arc::clone(&self.security);
@@ -221,8 +218,6 @@ impl VlessInbound {
                             debug!(peer = %peer, error = %err, "VLESS inbound session ended");
                         }
                     });
-                }
-            }
         }
         Ok(())
     }

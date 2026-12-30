@@ -572,13 +572,9 @@ impl zurvan_common::Inbound for ShadowTlsInbound {
                 version = self.config.version,
                 "ShadowTLS inbound listening"
             );
-            loop {
-                tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => break,
-                    res = listener.accept() => {
-                        let (mut client, peer) = res?;
-                        let cfg = self.config.clone();
+            let mut acceptor = zurvan_common::TcpAcceptor::new(&self.config.tag);
+            while let Some((mut client, peer)) = acceptor.accept(&listener, &cancel).await {
+                let cfg = self.config.clone();
                         let users = std::sync::Arc::clone(&self.users);
                         let handler = std::sync::Arc::clone(&self.handler);
                         let conn_cancel = cancel.child_token();
@@ -662,8 +658,6 @@ impl zurvan_common::Inbound for ShadowTlsInbound {
                                 let _ = tokio::io::copy_bidirectional(&mut client, &mut decoy).await;
                             }
                         });
-                    }
-                }
             }
             Ok(())
         })

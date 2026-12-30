@@ -352,13 +352,9 @@ impl Inbound for MieruInbound {
                 addr = %self.config.bind_addr,
                 "Mieru inbound listening"
             );
-            loop {
-                tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => break,
-                    res = listener.accept() => {
-                        let (mut tcp, peer) = res?;
-                        let mtu = self.config.mtu;
+            let mut acceptor = zurvan_common::TcpAcceptor::new(&self.config.tag);
+            while let Some((mut tcp, peer)) = acceptor.accept(&listener, &cancel).await {
+                let mtu = self.config.mtu;
                         let users_ref = Arc::clone(&self.users);
                         let handler = Arc::clone(&self.handler);
                         let tag = self.config.tag.clone();
@@ -436,8 +432,6 @@ impl Inbound for MieruInbound {
                                 debug!(tag = %tag, %peer, error = %err, "Mieru session ended");
                             }
                         });
-                    }
-                }
             }
             Ok(())
         })

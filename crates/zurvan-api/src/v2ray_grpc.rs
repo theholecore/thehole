@@ -862,12 +862,8 @@ impl V2RayGrpcServer {
 
     pub async fn serve(self, cancel: CancellationToken) {
         info!(addr = %self.local_addr, "V2Ray gRPC API listening");
-        loop {
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => break,
-                res = self.listener.accept() => {
-                    let Ok((stream, _)) = res else { break; };
+        let mut acceptor = zurvan_common::TcpAcceptor::new("v2ray-grpc-api");
+        while let Some((stream, _)) = acceptor.accept(&self.listener, &cancel).await {
                     let disp = Arc::clone(&self.dispatcher);
                     let conn_cancel = cancel.child_token();
                     tokio::spawn(async move {
@@ -950,8 +946,6 @@ impl V2RayGrpcServer {
                             send_grpc_response(&mut respond, grpc_status, grpc_msg.as_deref(), frame_bytes);
                         }
                     });
-                }
-            }
         }
     }
 }
@@ -1099,12 +1093,8 @@ impl SsmApiServer {
 
     pub async fn serve(self, cancel: CancellationToken) {
         info!(addr = %self.local_addr, "SSM API listening");
-        loop {
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => break,
-                res = self.listener.accept() => {
-                    let Ok((mut stream, _)) = res else { break; };
+        let mut acceptor = zurvan_common::TcpAcceptor::new("ssm-api");
+        while let Some((mut stream, _)) = acceptor.accept(&self.listener, &cancel).await {
                     let h = Arc::clone(&self.handler);
                     tokio::spawn(async move {
                         let mut buf = Vec::with_capacity(4096);
@@ -1171,8 +1161,6 @@ impl SsmApiServer {
                             h.handle_request_with_auth(method, path_and_query, body, auth_token);
                         let _ = write_ssm_response(&mut stream, status, &resp_body).await;
                     });
-                }
-            }
         }
     }
 }

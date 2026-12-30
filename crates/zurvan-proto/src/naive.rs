@@ -419,13 +419,9 @@ impl Inbound for NaiveInbound {
                 addr = %self.config.bind_addr,
                 "NaiveProxy H2 inbound listening"
             );
-            loop {
-                tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => break,
-                    res = listener.accept() => {
-                        let (tcp, peer) = res?;
-                        let acceptor = Arc::clone(&tls_server);
+            let mut acceptor = zurvan_common::TcpAcceptor::new(&self.config.tag);
+            while let Some((tcp, peer)) = acceptor.accept(&listener, &cancel).await {
+                let acceptor = Arc::clone(&tls_server);
                         let users = Arc::clone(&self.users);
                         let handler = Arc::clone(&self.handler);
                         let tag = self.config.tag.clone();
@@ -508,8 +504,6 @@ impl Inbound for NaiveInbound {
                                 });
                             }
                         });
-                    }
-                }
             }
             Ok(())
         })

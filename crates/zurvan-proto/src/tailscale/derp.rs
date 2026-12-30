@@ -1092,13 +1092,9 @@ impl DerpServer {
                 });
             }
         }
-        loop {
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => break,
-                res = listener.accept() => {
-                    let (tcp, _) = res?;
-                    let sk = self.config.server_private_key;
+        let mut acceptor = zurvan_common::TcpAcceptor::new("tailscale-derp");
+        while let Some((tcp, _)) = acceptor.accept(&listener, &cancel).await {
+            let sk = self.config.server_private_key;
                     let clients = Arc::clone(&self.clients);
                     let acceptor = tls_acceptor.clone();
                     tokio::spawn(async move {
@@ -1110,8 +1106,6 @@ impl DerpServer {
                             let _ = Self::serve_stream(sk, clients, tcp).await;
                         }
                     });
-                }
-            }
         }
         Ok(())
     }

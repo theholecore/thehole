@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 use zurvan_common::{
     Address, BoxFuture, BoxedStream, Inbound, Network, Result, SessionMeta, ZurvanError,
 };
@@ -123,20 +123,10 @@ impl Inbound for ShadowsocksInbound {
                 method = ?self.method,
                 "Shadowsocks inbound listening"
             );
-            loop {
-                tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => break,
-                    accepted = listener.accept() => {
-                        let (tcp, peer) = match accepted {
-                            Ok(pair) => pair,
-                            Err(err) => {
-                                warn!(tag = %self.tag, error = %err, "Shadowsocks accept failed");
-                                continue;
-                            }
-                        };
-                        let _ = tcp.set_nodelay(true);
-                        let method = self.method;
+            let mut acceptor = zurvan_common::TcpAcceptor::new(&self.tag);
+            while let Some((tcp, peer)) = acceptor.accept(&listener, &cancel).await {
+                let _ = tcp.set_nodelay(true);
+                let method = self.method;
                         let users_ref = Arc::clone(&self.users);
                         let tag = self.tag.clone();
                         let handler = Arc::clone(&self.handler);
@@ -157,8 +147,6 @@ impl Inbound for ShadowsocksInbound {
                                 }
                             }
                         });
-                    }
-                }
             }
             Ok(())
         })
@@ -239,20 +227,10 @@ impl Inbound for AnyTlsInbound {
                 tls = self.tls.is_some(),
                 "AnyTLS inbound listening"
             );
-            loop {
-                tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => break,
-                    accepted = listener.accept() => {
-                        let (tcp, peer) = match accepted {
-                            Ok(pair) => pair,
-                            Err(err) => {
-                                warn!(tag = %self.tag, error = %err, "AnyTLS accept failed");
-                                continue;
-                            }
-                        };
-                        let _ = tcp.set_nodelay(true);
-                        let users_ref = Arc::clone(&self.users);
+            let mut acceptor = zurvan_common::TcpAcceptor::new(&self.tag);
+            while let Some((tcp, peer)) = acceptor.accept(&listener, &cancel).await {
+                let _ = tcp.set_nodelay(true);
+                let users_ref = Arc::clone(&self.users);
                         let tls = self.tls.clone();
                         let tag = self.tag.clone();
                         let handler = Arc::clone(&self.handler);
@@ -310,8 +288,6 @@ impl Inbound for AnyTlsInbound {
                                 debug!(tag = %tag, error = %err, "AnyTLS session ended");
                             }
                         });
-                    }
-                }
             }
             Ok(())
         })
@@ -1085,20 +1061,10 @@ impl Inbound for VmessInbound {
             );
             let xhttp_registry =
                 zurvan_transport::XhttpSessionRegistry::new(zurvan_transport::XhttpConfig::default());
-            loop {
-                tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => break,
-                    accepted = listener.accept() => {
-                        let (tcp, peer) = match accepted {
-                            Ok(pair) => pair,
-                            Err(err) => {
-                                warn!(tag = %self.tag, error = %err, "VMess accept failed");
-                                continue;
-                            }
-                        };
-                        let _ = tcp.set_nodelay(true);
-                        let tls = self.tls.clone();
+            let mut acceptor = zurvan_common::TcpAcceptor::new(&self.tag);
+            while let Some((tcp, peer)) = acceptor.accept(&listener, &cancel).await {
+                let _ = tcp.set_nodelay(true);
+                let tls = self.tls.clone();
                         let transport = self.transport.clone();
                         let users_ref = Arc::clone(&self.users);
                         let tag = self.tag.clone();
@@ -1177,8 +1143,6 @@ impl Inbound for VmessInbound {
                                 }
                             }
                         });
-                    }
-                }
             }
             Ok(())
         })

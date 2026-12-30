@@ -195,19 +195,9 @@ impl Inbound for TproxyInbound {
                 let handler = Arc::clone(&self.handler);
                 let tcp_cancel = cancel.clone();
                 tasks.spawn(async move {
-                    loop {
-                        tokio::select! {
-                            biased;
-                            () = tcp_cancel.cancelled() => break,
-                            accepted = listener.accept() => {
-                                let (stream, peer) = match accepted {
-                                    Ok(pair) => pair,
-                                    Err(err) => {
-                                        warn!(tag = %tag, error = %err, "transparent TCP accept failed");
-                                        continue;
-                                    }
-                                };
-                                let orig_dst = if is_tproxy {
+                    let mut acceptor = zurvan_common::TcpAcceptor::new(&tag);
+                    while let Some((stream, peer)) = acceptor.accept(&listener, &tcp_cancel).await {
+                        let orig_dst = if is_tproxy {
                                     stream.local_addr().map_err(ZurvanError::Io)
                                 } else {
                                     get_original_dst(&stream)
@@ -232,8 +222,6 @@ impl Inbound for TproxyInbound {
                                         debug!(error = %err, "transparent TCP session ended");
                                     }
                                 });
-                            }
-                        }
                     }
                     Ok::<(), ZurvanError>(())
                 });

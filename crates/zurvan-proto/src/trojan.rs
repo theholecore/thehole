@@ -713,12 +713,9 @@ impl zurvan_common::Inbound for TrojanInbound {
             let listener =
                 zurvan_net::TcpListenerFactory::new(zurvan_net::TcpListenerOptions::default())
                     .bind_tokio(self.listen)?;
-            loop {
-                tokio::select! {
-                    () = cancel.cancelled() => break,
-                    res = listener.accept() => {
-                        let (tcp, peer) = res?;
-                        let _ = tcp.set_nodelay(true);
+            let mut acceptor = zurvan_common::TcpAcceptor::new(&self.tag);
+            while let Some((tcp, peer)) = acceptor.accept(&listener, &cancel).await {
+                let _ = tcp.set_nodelay(true);
                         let tag = self.tag.clone();
                         let server = std::sync::Arc::clone(&self.server);
                         let tls = self.tls.clone();
@@ -774,8 +771,6 @@ impl zurvan_common::Inbound for TrojanInbound {
                                 }
                             }
                         });
-                    }
-                }
             }
             Ok(())
         })

@@ -38,20 +38,15 @@ impl ApiServer {
     }
 
     pub async fn serve(self, cancel: CancellationToken) {
-        loop {
-            tokio::select! {
-                () = cancel.cancelled() => break,
-                res = self.listener.accept() => {
-                    let Ok((stream, _peer)) = res else { break };
-                    let cp = Arc::clone(&self.cp);
-                    let child_cancel = cancel.child_token();
-                    tokio::spawn(async move {
-                        if let Err(err) = Box::pin(handle_connection(stream, cp, child_cancel)).await {
-                            debug!(error = %err, "API client connection closed");
-                        }
-                    });
+        let mut acceptor = zurvan_common::TcpAcceptor::new("clash-api");
+        while let Some((stream, _peer)) = acceptor.accept(&self.listener, &cancel).await {
+            let cp = Arc::clone(&self.cp);
+            let child_cancel = cancel.child_token();
+            tokio::spawn(async move {
+                if let Err(err) = Box::pin(handle_connection(stream, cp, child_cancel)).await {
+                    debug!(error = %err, "API client connection closed");
                 }
-            }
+            });
         }
     }
 }

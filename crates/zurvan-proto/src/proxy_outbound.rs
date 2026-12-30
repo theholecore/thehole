@@ -7,7 +7,7 @@ use base64::engine::general_purpose::STANDARD;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 use zurvan_common::{
     Address, BoxFuture, BoxedPacketConn, BoxedStream, Host, Inbound, Network, Outbound, Result,
     SessionMeta, ZurvanError,
@@ -581,19 +581,9 @@ impl Inbound for TunnelInbound {
                 target = %self.target,
                 "tunnel (dokodemo-door) inbound listening"
             );
-            loop {
-                tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => break,
-                    accepted = listener.accept() => {
-                        let (stream, peer) = match accepted {
-                            Ok(pair) => pair,
-                            Err(err) => {
-                                warn!(tag = %self.tag, error = %err, "tunnel accept failed");
-                                continue;
-                            }
-                        };
-                        let _ = stream.set_nodelay(true);
+            let mut acceptor = zurvan_common::TcpAcceptor::new(&self.tag);
+            while let Some((stream, peer)) = acceptor.accept(&listener, &cancel).await {
+                let _ = stream.set_nodelay(true);
                         let meta = SessionMeta::new(
                             Network::Tcp,
                             peer,
@@ -607,8 +597,6 @@ impl Inbound for TunnelInbound {
                                 debug!(error = %err, "tunnel session ended");
                             }
                         });
-                    }
-                }
             }
             Ok(())
         })

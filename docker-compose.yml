@@ -3,6 +3,10 @@ services:
     image: ghcr.io/zurvan-core/zurvan:rustops
     pull_policy: always
     restart: unless-stopped
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 524288
     ports:
       - "127.0.0.1:19090:9090"
       - "127.0.0.1:18443:18443"

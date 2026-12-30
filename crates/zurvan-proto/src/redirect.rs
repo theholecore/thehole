@@ -48,13 +48,9 @@ impl Inbound for RedirectInbound {
                 addr = %self.config.bind_addr,
                 "Redirect transparent inbound listening"
             );
-            loop {
-                tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => break,
-                    res = listener.accept() => {
-                        let (tcp, peer) = res?;
-                        let orig_dst = zurvan_net::get_original_dst(&tcp)
+            let mut acceptor = zurvan_common::TcpAcceptor::new(&self.config.tag);
+            while let Some((tcp, peer)) = acceptor.accept(&listener, &cancel).await {
+                let orig_dst = zurvan_net::get_original_dst(&tcp)
                             .ok()
                             .map(Address::from_socket_addr);
                         let dest = self
@@ -72,8 +68,6 @@ impl Inbound for RedirectInbound {
                                 debug!(tag = %tag, %peer, error = %err, "Redirect session ended");
                             }
                         });
-                    }
-                }
             }
             Ok(())
         })

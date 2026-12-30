@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod accept;
 pub mod address;
 pub mod cancel;
 pub mod error;
@@ -9,6 +10,7 @@ pub mod session;
 pub mod tracker;
 pub mod traits;
 
+pub use accept::{AcceptErrorAction, TcpAcceptor, classify_accept_error};
 pub use address::{Address, Host, Network};
 pub use cancel::{
     ConnectionCancellation, HalfCancellation, HalfDirection, RootCancellation, ServiceCancellation,
