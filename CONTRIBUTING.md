@@ -76,7 +76,7 @@ cargo test --workspace --all-targets
 
 ## Pull Request & Commit Guidelines
 
-1. Fork the repository and create a focused branch from `master` for upstream work or `production` for fork-only changes.
+1. Fork the repository and create a focused branch from `master` for upstream work or `production` for thehole-specific changes.
 2. Use **Conventional Commits** (`feat(scope): ...`, `fix(scope): ...`, `perf(scope): ...`, `refactor(scope): ...`, `docs: ...`).
 3. Keep PRs focused on a single protocol, transport, bug fix, or optimization.
 4. Add unit or interoperability tests covering new protocol behaviors, wire framing, or edge cases.
@@ -94,7 +94,7 @@ Open a GitHub issue using the bug report template and include:
 
 ## Security Disclosures
 
-Do **not** report security vulnerabilities in public issues. Follow [SECURITY.md](SECURITY.md) and submit private reports via [GitHub Security Advisories](https://github.com/theholecore/thehole/security/advisories/new).
+Do **not** report security vulnerabilities in public issues. Follow the [private reporting guidance](SECURITY.md#reporting-a-vulnerability).
 
 ---
 
