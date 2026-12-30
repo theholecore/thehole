@@ -14,7 +14,7 @@ tar -xzf thehole-v0.2.0-linux-x86_64.tar.gz
 bash thehole-v0.2.0-linux-x86_64/install.sh
 ```
 
-The installer verifies the extracted files and switches the per-product `current` symlink under `$HOME/.local/opt` or `$PREFIX`. It never starts a service. Archive names use the fork brands. Installed binaries also have legacy aliases. Build from the tagged source on older systems.
+The installer verifies the extracted files and switches the per-product `current` symlink under `$HOME/.local/opt` or `$PREFIX`. It never starts a service. Archive names use the project's product names. Installed binaries also have legacy aliases. Build from the tagged source on older systems.
 
 ## Managed operation
 

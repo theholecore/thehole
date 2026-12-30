@@ -1,6 +1,6 @@
 # Upstream and production
 
-This fork follows [Zurvan-Core/Zurvan](https://github.com/Zurvan-Core/Zurvan). The default branch is `production`.
+thehole follows [Zurvan-Core/Zurvan](https://github.com/Zurvan-Core/Zurvan). The default branch is `production`.
 
 | Branch | Purpose |
 | --- | --- |
@@ -8,7 +8,7 @@ This fork follows [Zurvan-Core/Zurvan](https://github.com/Zurvan-Core/Zurvan). T
 | `production` | Reviewed integration, packaging and RustOps deployment |
 | `feature/*` | Focused contributions based on the parent master |
 | `release/v0.4.0` | Original deployment revision at tag v0.4.0 |
-| `archive/pre-upstream` | Snapshot before switching the fork layout |
+| `archive/pre-upstream` | Snapshot before switching to the thehole layout |
 
 ## Contributing
 
@@ -18,7 +18,7 @@ git switch --no-track -c feature/short-name upstream/master
 git push -u origin feature/short-name
 ```
 
-Open the contribution against `Zurvan-Core/Zurvan:master`. Keep fork credentials, deployment files, product names and version bumps out of the change. Fork-only work starts from `production` and targets this repository.
+Open the contribution against `Zurvan-Core/Zurvan:master`. Keep deployment credentials, deployment files, product names and version bumps out of the change. thehole-specific work starts from `production` and targets this repository.
 
 ## Daily synchronization
 

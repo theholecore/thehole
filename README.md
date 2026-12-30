@@ -163,4 +163,4 @@ Full bilingual documentation is hosted at **[https://theholecore.github.io](http
 
 Licensed under the **GNU Affero General Public License v3.0** ([LICENSE](LICENSE)).
 
-`thehole` is a public fork of [Zurvan](https://github.com/Zurvan-Core/Zurvan) maintained for [Gozar](https://github.com/theholecore/gozar), modified under AGPL-3.0.
+`thehole` is based on [Zurvan](https://github.com/Zurvan-Core/Zurvan), maintained for [Gozar](https://github.com/theholecore/gozar), and modified under AGPL-3.0.

@@ -122,6 +122,6 @@ bash packaging/package-release.sh
 
 منتشرشده تحت لایسنس **GNU Affero General Public License v3.0** ([LICENSE](LICENSE)).
 
-`thehole` یک فورک عمومی از [Zurvan](https://github.com/Zurvan-Core/Zurvan) برای پنل [Gozar](https://github.com/theholecore/gozar) است.
+`thehole` بر پایهٔ [Zurvan](https://github.com/Zurvan-Core/Zurvan) ساخته شده است، برای پنل [Gozar](https://github.com/theholecore/gozar) نگهداری می‌شود و تحت AGPL-3.0 توسعه داده می‌شود.
 
 </div>
