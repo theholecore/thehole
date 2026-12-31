@@ -1,7 +1,7 @@
-# Zurvan
+# thehole
 
 <p align="center">
-  <img src="logo/png/3d/color/transparent/zurvan-mark-512.png" width="168" alt="Zurvan logo">
+  <img src="logo/png/3d/color/transparent/zurvan-mark-512.png" width="168" alt="thehole logo">
 </p>
 
 <p align="center">
@@ -9,23 +9,23 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Zurvan-Core/Zurvan"><img src="https://img.shields.io/badge/version-v0.1.1-e17055?style=for-the-badge&logo=rust" alt="Version v0.1.1"></a>
+  <a href="https://github.com/theholecore/thehole"><img src="https://img.shields.io/badge/version-v0.4.0-e17055?style=for-the-badge&logo=rust" alt="Version v0.4.0"></a>
   <a href="#cross-platform-support"><img src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-2d3436?style=for-the-badge" alt="Supported Platforms: Linux, Windows, macOS, Android"></a>
-  <a href="https://github.com/Zurvan-Core/Zurvan/releases"><img src="https://img.shields.io/github/downloads/Zurvan-Core/Zurvan/total?style=for-the-badge&color=00b894" alt="Downloads"></a>
-  <a href="https://github.com/Zurvan-Core/Zurvan/stargazers"><img src="https://img.shields.io/github/stars/Zurvan-Core/Zurvan?style=for-the-badge&color=0984e3" alt="GitHub Stars"></a>
+  <a href="https://github.com/theholecore/thehole/releases"><img src="https://img.shields.io/github/downloads/theholecore/thehole/total?style=for-the-badge&color=00b894" alt="Downloads"></a>
+  <a href="https://github.com/theholecore/thehole/stargazers"><img src="https://img.shields.io/github/stars/theholecore/thehole?style=for-the-badge&color=0984e3" alt="GitHub Stars"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-6c5ce7?style=for-the-badge" alt="AGPL-3.0 License"></a>
 </p>
 
 > [!WARNING]
-> **v0.1.1** — Zurvan is a proxy core engineered from scratch in Rust, it's STILL in development and may not be stable yet. the project is formed and built with AI Agents help.
+> **v0.4.0** — thehole is a proxy core in Rust, actively developed for paired use with [Gozar](https://github.com/theholecore/gozar).
 
 ## Managed fleet preview
 
-The optional Linux build pairs Zurvan with [Didvan](https://github.com/Zurvan-Core/Didvan). It includes a persistent usage ledger, scoped user grants, an isolated REALITY worker, dual-stack UDP handling and [independent XHTTP paths](docs/transports-tls.md#split-xhttp-over-http2). See [build and upgrade notes](RELEASE.md), [capacity measurements](docs/capacity.md) and the [Persian guide](README-fa.md).
+The optional Linux build pairs thehole with [Gozar](https://github.com/theholecore/gozar). It includes a persistent usage ledger, scoped user grants, an isolated REALITY worker, dual-stack UDP handling and [independent XHTTP paths](docs/transports-tls.md#split-xhttp-over-http2). See [build and upgrade notes](RELEASE.md), [capacity measurements](docs/capacity.md) and the [Persian guide](README-fa.md).
 
-## What Zurvan does
+## What thehole does
 
-Zurvan unifies client, gateway, and server proxying across **Linux, Windows, macOS, and Android** in a single memory-safe binary (and mobile `libzurvan.so` SDK). It combines a thread-local zero-allocation relay engine with native OS TUN & System Proxy drivers, Linux kernel offloads (`splice`, kTLS, `io_uring`), memory-mapped zero-copy `.zrs` rule-sets, browser-accurate TLS/H2 fingerprint impersonation, and wait-free `arc-swap` hot reloads.
+thehole unifies client, gateway, and server proxying across **Linux, Windows, macOS, and Android** in a single memory-safe binary (and mobile `libzurvan.so` SDK). It combines a thread-local zero-allocation relay engine with native OS TUN & System Proxy drivers, Linux kernel offloads (`splice`, kTLS, `io_uring`), memory-mapped zero-copy `.zrs` rule-sets, browser-accurate TLS/H2 fingerprint impersonation, and wait-free `arc-swap` hot reloads.
 
 ```text
 Clients / TUN (Linux · Wintun · utun · VpnService) / TPROXY / SOCKS5 / HTTP / Mixed
@@ -173,9 +173,9 @@ Hardware-independent footprint and runtime invariants verified on Linux `x86_64`
 
 ## Migration from Xray-core & sing-box
 
-Zurvan ships with built-in importers and share URI codecs (`vless://`, `hy2://`, `tuic://`, `ss://`, `trojan://`, `anytls://`, plus Base64 subscriptions):
+thehole ships with built-in importers and share URI codecs (`vless://`, `hy2://`, `tuic://`, `ss://`, `trojan://`, `anytls://`, plus Base64 subscriptions):
 
-| Feature | Xray-core / sing-box | Zurvan |
+| Feature | Xray-core / sing-box | thehole |
 | --- | --- | --- |
 | Config format | JSON | **TOML / JSON / YAML** |
 | Rule-sets | JSON / `.srs` / `.dat` | Zero-copy mmap **`.zrs`** (`compile-rules`) |
@@ -202,12 +202,12 @@ Zurvan ships with built-in importers and share URI codecs (`vless://`, `hy2://`,
 
 ## Security
 
-Do not report security-sensitive issues or vulnerabilities in public issues. Read [SECURITY.md](SECURITY.md) and send private reports to `ZethRise@proton.me`.
+Do not report security-sensitive issues or vulnerabilities in public issues. Use [GitHub Security Advisories](https://github.com/theholecore/thehole/security/advisories/new) ([SECURITY.md](SECURITY.md)).
 
 ## License
 
-Zurvan is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** (see [LICENSE](LICENSE)).
+thehole is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** (see [LICENSE](LICENSE)).
 
 ## Credits
 
-- Built and maintained by [ZethRise](https://github.com/ZethRise).
+- Based on Zurvan, originally built by [ZethRise](https://github.com/ZethRise).

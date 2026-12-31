@@ -1,4 +1,4 @@
-name: Release Zurvan
+name: Release thehole
 
 on:
   workflow_dispatch:
@@ -147,7 +147,7 @@ jobs:
         if: matrix.platform != 'windows'
         shell: bash
         run: |
-          STAGE="zurvan-${{ matrix.platform }}-${{ matrix.arch }}"
+          STAGE="thehole-${{ matrix.platform }}-${{ matrix.arch }}"
           mkdir -p "$STAGE"
           cp "target/${{ matrix.target }}/release/zurvan" "$STAGE/zurvan"
           chmod +x "$STAGE/zurvan"
@@ -161,7 +161,7 @@ jobs:
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
-          $stage = "zurvan-windows-${{ matrix.arch }}"
+          $stage = "thehole-windows-${{ matrix.arch }}"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target\${{ matrix.target }}\release\zurvan.exe" "$stage\zurvan.exe"
           Compress-Archive -Path "$stage\*" -DestinationPath "$stage.zip" -Force
@@ -172,10 +172,10 @@ jobs:
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: zurvan-${{ matrix.platform }}-${{ matrix.arch }}
+          name: thehole-${{ matrix.platform }}-${{ matrix.arch }}
           path: |
-            zurvan-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.archive_ext }}
-            zurvan-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.archive_ext }}.sha256
+            thehole-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.archive_ext }}
+            thehole-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.archive_ext }}.sha256
 
   draft-release:
     needs: build
@@ -196,15 +196,15 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag }}
-          name: Zurvan ${{ inputs.tag }}
+          name: thehole ${{ inputs.tag }}
           draft: true
           prerelease: ${{ inputs.prerelease }}
           generate_release_notes: true
           files: |
-            dist/zurvan-linux-amd64.tar.gz
-            dist/zurvan-linux-arm64.tar.gz
-            dist/zurvan-windows-amd64.zip
-            dist/zurvan-windows-arm64.zip
-            dist/zurvan-android-arm64-v8a.tar.gz
-            dist/zurvan-android-armeabi-v7a.tar.gz
+            dist/thehole-linux-amd64.tar.gz
+            dist/thehole-linux-arm64.tar.gz
+            dist/thehole-windows-amd64.zip
+            dist/thehole-windows-arm64.zip
+            dist/thehole-android-arm64-v8a.tar.gz
+            dist/thehole-android-armeabi-v7a.tar.gz
             dist/SHA256SUMS.txt

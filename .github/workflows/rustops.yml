@@ -17,7 +17,7 @@ jobs:
       contents: read
   publish:
     needs: verify
-    if: github.repository == 'Zurvan-Core/Zurvan' && github.ref == 'refs/heads/master'
+    if: github.repository == 'theholecore/thehole' && github.ref == 'refs/heads/production'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -37,8 +37,8 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: |
-            ghcr.io/zurvan-core/zurvan:rustops
-            ghcr.io/zurvan-core/zurvan:${{ github.sha }}
+            ghcr.io/theholecore/thehole:rustops
+            ghcr.io/theholecore/thehole:${{ github.sha }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -49,7 +49,7 @@ jobs:
           set -eu
           export DIDVAN_ZURVAN_TOKEN=$(openssl rand -hex 32)
           docker network create --internal pair
-          docker run -d --name zurvan --network pair -e DIDVAN_ZURVAN_TOKEN -e ZURVAN_STACK_API=1 -e ZURVAN_LEDGER=/data/core.ledger -v ledger:/data ghcr.io/zurvan-core/zurvan:rustops
+          docker run -d --name zurvan --network pair -e DIDVAN_ZURVAN_TOKEN -e ZURVAN_STACK_API=1 -e ZURVAN_LEDGER=/data/core.ledger -v ledger:/data ghcr.io/theholecore/thehole:rustops
           docker exec zurvan curl --fail --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:9090/health
       - name: Package the tested Linux binaries
         run: |
@@ -63,17 +63,17 @@ jobs:
           (cd dist && sha256sum --strict -c SHA256SUMS)
       - name: Publish tested image
         run: |
-          docker push ghcr.io/zurvan-core/zurvan:${{ github.sha }}
-          docker push ghcr.io/zurvan-core/zurvan:rustops
+          docker push ghcr.io/theholecore/thehole:${{ github.sha }}
+          docker push ghcr.io/theholecore/thehole:rustops
       - name: Export a short-lived offline deployment bundle
         run: |
           set -euo pipefail
-          docker image inspect ghcr.io/zurvan-core/zurvan:${{ github.sha }} --format '{{.Id}}' > dist/image.id
-          docker save ghcr.io/zurvan-core/zurvan:${{ github.sha }} | gzip -1 > dist/image.tar.gz
+          docker image inspect ghcr.io/theholecore/thehole:${{ github.sha }} --format '{{.Id}}' > dist/image.id
+          docker save ghcr.io/theholecore/thehole:${{ github.sha }} | gzip -1 > dist/image.tar.gz
           (cd dist && sha256sum image.tar.gz image.id > deployment.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: zurvan-linux-amd64-${{ github.sha }}
+          name: thehole-linux-amd64-${{ github.sha }}
           path: dist/
           compression-level: 0
           retention-days: 3

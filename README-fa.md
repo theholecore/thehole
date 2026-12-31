@@ -1,12 +1,12 @@
 <div dir="rtl">
 
-# Zurvan
+# thehole
 
 [English](README.md)
 
 ## معرفی
 
-**`Zurvan`** یک هسته پراکسی چندپلتفرمی و memory-safe نوشته‌شده با **Rust (Edition 2024)** است که به عنوان لایه اجرایی (Data Plane) پنل [**دیدوان (Didvan)**](https://github.com/Zurvan-Core/Didvan) کار می‌کند. این هسته موتور رله با تخصیص حافظه صفر، شتاب‌دهنده‌های کرنل لینوکس (`splice`، `kTLS`، `io_uring`)، مجموعه قوانین `mmap`‌شده `.zrs`، دفتر کل ضدکرش SQLite (`ZURVAN_LEDGER`)، ورکر ایزوله XTLS **REALITY** و hot-reload بدون توقف با `arc-swap` را یکجا فراهم می‌کند.
+**`thehole`** یک هسته پراکسی چندپلتفرمی و memory-safe نوشته‌شده با **Rust (Edition 2024)** است که به عنوان لایه اجرایی (Data Plane) پنل [**گذر (Gozar)**](https://github.com/theholecore/gozar) کار می‌کند. این هسته موتور رله با تخصیص حافظه صفر، شتاب‌دهنده‌های کرنل لینوکس (`splice`، `kTLS`، `io_uring`)، مجموعه قوانین `mmap`‌شده `.zrs`، دفتر کل ضدکرش SQLite (`ZURVAN_LEDGER`)، ورکر ایزوله XTLS **REALITY** و hot-reload بدون توقف با `arc-swap` را یکجا فراهم می‌کند.
 
 ---
 
@@ -72,7 +72,7 @@ bash packaging/package-release.sh
 
 ## امنیت و مشارکت
 
-- **گزارش آسیب‌پذیری:** از طریق [GitHub Security Advisories](https://github.com/Zurvan-Core/Zurvan/security/advisories/new) ([SECURITY.md](SECURITY.md)).
+- **گزارش آسیب‌پذیری:** از طریق [GitHub Security Advisories](https://github.com/theholecore/thehole/security/advisories/new) ([SECURITY.md](SECURITY.md)).
 - **مشارکت:** پیش از ارسال PR، فایل‌های [CONTRIBUTING.md](CONTRIBUTING.md) و [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) را بخوانید.
 
 ---
